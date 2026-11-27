@@ -115,6 +115,7 @@ test('retired and superseded jobs auto-resolve', () => {
   }, {
     policy: POLICY,
     type: 'ftm social lead development',
+    machine: 'Codex',
     date: '2026-11-26T07:28',
     nowMs,
   });
@@ -131,6 +132,7 @@ test('retired and superseded jobs auto-resolve', () => {
   }, {
     policy: POLICY,
     type: 'bjb autopost category audit',
+    machine: 'H2FClanker1',
     date: '2026-11-23T08:35',
     nowMs,
   });
@@ -273,4 +275,41 @@ test('getAlerts surfaces only current actionable failures', async () => {
   assert.ok(notes.some(n => /Known limit/.test(n)));
   assert.ok(notes.some(n => /Job retired/.test(n)));
   assert.ok(notes.some(n => /search_jobs returns all 131/.test(n)));
+});
+
+test('replacement job on a new machine still alarms; retired host does not', () => {
+  const nowMs = Date.parse('2026-11-27T12:00:00-05:00');
+  const luther = classifyHeartbeatAlert({
+    job: 'bjb-autopost-loop-tender',
+    agent: 'luther',
+    machine: 'Grok-Bot',
+    status: 'error',
+    errors: 'handoff wrote, but the job itself failed',
+  }, {
+    policy: POLICY,
+    type: 'bjb autopost loop tender',
+    machine: 'Grok-Bot',
+    agent: 'luther',
+    date: '2026-11-26T16:00',
+    nowMs,
+  });
+  assert.equal(luther.actionable, true);
+  assert.equal(luther.reason, 'actionable-failure');
+
+  const bill = classifyHeartbeatAlert({
+    job: 'bjb-autopost-loop-tender',
+    agent: 'bill',
+    machine: 'H2FClanker1',
+    status: 'error',
+    errors: 'old Codex copy failed',
+  }, {
+    policy: POLICY,
+    type: 'bjb autopost loop tender',
+    machine: 'H2FClanker1',
+    agent: 'bill',
+    date: '2026-11-26T16:00',
+    nowMs,
+  });
+  assert.equal(bill.actionable, false);
+  assert.equal(bill.reason, 'retired-or-superseded');
 });

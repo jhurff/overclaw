@@ -3,42 +3,56 @@
     {
       "job": "daily-ftm-social-lead-development",
       "status": "retired",
-      "reason": "Codex job deleted 2026-11-26 9:52 AM ET; Alec Grok replacement owns this work."
+      "reason": "Codex job deleted 2026-11-26 9:52 AM ET; Alec Grok replacement owns this work.",
+      "machine": "Codex"
     },
     {
       "job": "ftm-social-lead-development",
       "status": "retired",
-      "reason": "Codex job deleted 2026-11-26 9:52 AM ET; Alec Grok replacement owns this work."
+      "reason": "Codex job deleted 2026-11-26 9:52 AM ET; Alec Grok replacement owns this work.",
+      "machine": "Codex"
     },
     {
       "job": "ftm-social-referral-partner-development",
       "status": "retired",
-      "reason": "Codex job deleted 2026-11-26 9:52 AM ET; Alec Grok replacement owns this work."
+      "reason": "Codex job deleted 2026-11-26 9:52 AM ET; Alec Grok replacement owns this work.",
+      "machine": "Codex"
     },
     {
       "job": "bill-h2f-daily-brief",
       "status": "retired",
-      "reason": "Codex job deleted 2026-11-27 after Gunny replacement ran clean."
+      "reason": "Codex job deleted 2026-11-27 after Gunny replacement ran clean.",
+      "machine": "H2FClanker1"
     },
     {
       "job": "bill-bjb-autopost-loop-tender",
       "status": "retired",
-      "reason": "Codex job deleted 2026-11-27 after Luther Grok replacement ran clean."
+      "reason": "Codex job deleted 2026-11-27 after Luther Grok replacement ran clean.",
+      "machine": "H2FClanker1"
     },
     {
       "job": "bjb-autopost-loop-tender",
       "status": "retired",
-      "reason": "Codex job deleted 2026-11-27 after Luther Grok replacement ran clean."
+      "reason": "Codex job deleted 2026-11-27 after Luther Grok replacement ran clean.",
+      "machine": "H2FClanker1"
     },
     {
       "job": "set-up-scheduled-task",
       "status": "retired",
-      "reason": "Redundant setup job; retired 2026-11-26."
+      "reason": "Redundant setup job; retired 2026-11-26.",
+      "machine": "H2FClanker1"
     },
     {
       "job": "bjb-autopost-category-audit",
       "status": "superseded",
-      "reason": "Superseded by Luther's Grok routine; first run 2026-11-30."
+      "reason": "Superseded by Luther's Grok routine; first run 2026-11-30.",
+      "machine": "H2FClanker1"
+    },
+    {
+      "job": "h2f-daily-brief",
+      "machine": "H2FClanker1",
+      "status": "retired",
+      "reason": "Codex job deleted 2026-11-27 after Gunny replacement ran clean."
     }
   ],
   "agents": [
