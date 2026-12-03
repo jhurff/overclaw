@@ -484,6 +484,61 @@ test('contrast helper follows WCAG 2 relative luminance', () => {
   assert.ok(contrast('#DBE4B6', painted) >= AA_TEXT);
 });
 
+const LOGIN_SRC = fs.readFileSync(path.join(__dirname, '..', 'views', 'login.ejs'), 'utf8');
+const LOGO_COLOR = LOGIN_SRC.match(/\.lg-logo\s*\{[^}]*color:\s*var\((--oc-[a-z0-9-]+)\)/i);
+const logoKey = LOGO_COLOR && LOGO_COLOR[1];
+
+function walkSourceFiles(dir, out = []) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const pth = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      if (ent.name === 'node_modules' || ent.name === '.git') continue;
+      walkSourceFiles(pth, out);
+    } else if (/\.(ejs|css|html)$/.test(ent.name)) {
+      out.push(pth);
+    }
+  }
+  return out;
+}
+
+// Map a CSS custom property used as `color:` (not border-color etc.) to its
+// strictest size rule: 4.5:1 at normal size, 3:1 when only used as large text
+// such as the 24px/800 login logo.
+function textColorUseMins() {
+  const mins = {};
+  const re = /(?<![\w-])color\s*:\s*var\((--oc-[a-z0-9-]+)\)/gi;
+  const files = [
+    ...walkSourceFiles(path.join(__dirname, '..', 'views')),
+    ...walkSourceFiles(path.join(__dirname, '..', 'public')),
+  ];
+  for (const file of files) {
+    const src = fs.readFileSync(file, 'utf8');
+    let m;
+    re.lastIndex = 0;
+    while ((m = re.exec(src))) {
+      const key = m[1];
+      if (key === '--oc-text-on-accent' || key.endsWith('-on-accent')) continue;
+      const before = src.slice(Math.max(0, m.index - 400), m.index);
+      const isLogo = /\.lg-logo\s*\{[^}]*$/.test(before);
+      const required = isLogo ? AA_UI : AA_TEXT;
+      mins[key] = Math.max(mins[key] || 0, required);
+    }
+  }
+  return mins;
+}
+
+const accentTextMin = textColorUseMins();
+const accentUsedAsText = Boolean(accentTextMin['--oc-accent']);
+
+test('login logo uses a dedicated text token, not the button fill', () => {
+  assert.ok(logoKey, 'expected .lg-logo to set color with a theme token');
+  assert.notEqual(logoKey, '--oc-accent', 'logo text must not share the button fill token');
+  assert.ok(
+    logoKey === '--oc-accent-text' || logoKey === '--oc-text-logo' || logoKey === '--oc-text-link',
+    `unexpected logo token ${logoKey}`,
+  );
+});
+
 test('every built-in theme pack meets WCAG AA on text and badge token pairs', () => {
   const { store } = tempStore();
   const packs = store.list().filter(p => p.builtin);
@@ -541,6 +596,18 @@ test('every built-in theme pack meets WCAG AA on text and badge token pairs', ()
 
     for (const key of STATUS_KEYS) checkStatusFamily('status', key);
     for (const key of SEMANTIC_KEYS) checkStatusFamily('semantic', key);
+
+    // Login logo is 24px/800 (large text, 3:1). If the same token is used as
+    // normal-size text anywhere, require 4.5:1. --oc-accent is checked the
+    // same way when it is used as a text color (not as a button fill or border).
+    const logoMin = accentTextMin[logoKey] || AA_UI;
+    need(logoKey, '--oc-bg-card', logoMin, 'logo text', tok[logoKey], tok['--oc-bg-card']);
+    need(logoKey, '--oc-bg', logoMin, 'logo text', tok[logoKey], tok['--oc-bg']);
+    if (logoKey !== '--oc-accent' && accentUsedAsText) {
+      const accentMin = accentTextMin['--oc-accent'] || AA_UI;
+      need('--oc-accent', '--oc-bg-card', accentMin, 'accent text', tok['--oc-accent'], tok['--oc-bg-card']);
+      need('--oc-accent', '--oc-bg', accentMin, 'accent text', tok['--oc-accent'], tok['--oc-bg']);
+    }
   }
 
   assert.equal(failures.length, 0, failList(failures));
