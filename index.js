@@ -950,6 +950,70 @@ app.get('/api/feed', async (req, res) => {
   }
 });
 
+// GET /api/feed/range?from=&to=&bucket=&agent=&type=&q=&limit=
+// Timeline buckets plus events for a time window (default the last hour).
+app.get('/api/feed/range', (req, res) => {
+  try {
+    const aliases = instanceConfig.readInstanceConfig().heartbeatAgentAliases || {};
+    res.set('Cache-Control', 'no-store');
+    res.json(swarmFeed.rangeQuery(brainStore, {
+      from: req.query.from, to: req.query.to, bucket: req.query.bucket, limit: req.query.limit,
+      agent: req.query.agent, type: req.query.type, q: req.query.q, aliases,
+    }));
+  } catch (err) {
+    console.error('[feed/range] error:', err.message);
+    res.status(500).json({ error: 'Failed to load the time range' });
+  }
+});
+
+// Agent detail: registry entry, Working or Idle, tasks, and recent Brain activity.
+// GET /agent?name=<agent>
+app.get('/agent', async (req, res) => {
+  const norm = v => String(v == null ? '' : v).toLowerCase().replace(/[^a-z0-9]/g, '');
+  const raw = String(req.query.name || '').trim().slice(0, 80);
+  const key = norm(raw);
+  if (!key) return res.redirect(302, '/agents');
+  let registry = [];
+  let board = { inbox: [], inProgress: [], blocked: [], done: [] };
+  if (vaultReader) {
+    try { registry = await vaultReader.getAgentRegistry(); } catch {}
+    try { board = await vaultReader.getTaskBoard(); } catch {}
+  }
+  const reg = registry.find(r => norm(r.nickname) === key || norm(r.agent) === key) || null;
+  const inst = instanceConfig.readInstanceConfig() || {};
+  const listed = (inst.agentsList || []).find(a => norm(a.key) === key) || null;
+  const mine = t => String(t.agent || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).some(tok => tok === key) || norm(t.agent) === key;
+  const taskRef = t => ({
+    taskId: t.taskId, title: String(t.title || '').replace(/\*\*/g, '').trim(), status: t.status,
+    when: t.created || t.deadline || '', href: '/brain?path=' + encodeURIComponent(swarmFeed.TASK_DIR + t.taskId + '.md'),
+  });
+  const tasks = {
+    inProgress: (board.inProgress || []).filter(mine).map(taskRef),
+    blocked: (board.blocked || []).filter(mine).map(taskRef),
+    inbox: (board.inbox || []).filter(mine).map(taskRef),
+    done: (board.done || []).filter(mine).slice(-10).reverse().map(taskRef),
+  };
+  const now = Date.now();
+  const aliases = inst.heartbeatAgentAliases || {};
+  const range = brainStore ? swarmFeed.rangeQuery(brainStore, { from: now - 24 * 3600e3, to: now, agent: raw.toLowerCase(), limit: 150, aliases }, now) : { events: [], total: 0 };
+  const events = range.events.filter(e => norm(e.agent) === key);
+  const lastWork = events.find(e => e.type !== 'heartbeat') || null;
+  const lastCheckin = events.find(e => e.type === 'heartbeat') || null;
+  const working = tasks.inProgress.length > 0 || (!!lastWork && now - lastWork.ts < swarmFeed.ACTIVE_WINDOW_MS);
+  const fields = reg ? Object.entries(reg).filter(([k, v]) => v && !/^nickname$/.test(k)) : [];
+  res.render('agent-detail', {
+    title: 'Agent ' + ((reg && reg.nickname) || raw),
+    currentPath: '/agents',
+    assetV: ASSET_V,
+    agent: {
+      key, name: (reg && reg.nickname) || raw, label: listed ? listed.label : '', status: (reg && reg.status) || (listed && listed.status) || '',
+      platform: (listed && listed.platform) || '', working, fields, tasks, events: events.slice(0, 100),
+      counts: events.reduce((a, e) => { a[e.type] = (a[e.type] || 0) + 1; return a; }, {}),
+      lastWork, lastCheckin, inRegistry: !!reg,
+    },
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Swarm routes — vault-powered
 // ---------------------------------------------------------------------------

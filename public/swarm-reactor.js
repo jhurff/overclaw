@@ -9,7 +9,10 @@
   'use strict';
 
   var TAU = Math.PI * 2;
-  var root, canvas, ctx, probe, backdrop;
+  var root, stage, side, canvas, ctx, probe, backdrop, tip;
+  var hover = null;          // { kind: 'node'|'packet', node?, ev? }
+  var tickerEv = null;       // event shown in the ticker
+  var rp = { on: false, label: '', epm: 0, count: 0 };
   var hud = {};
   var W = 0, H = 0, DPR = 1, cx = 0, cy = 0, R = 0, RN = 0;
   var mq = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
@@ -102,16 +105,28 @@
   function build() {
     root.textContent = '';
     root.classList.add('rx-panel');
-    root.setAttribute('role', 'img');
     root.setAttribute('aria-label', 'Swarm reactor: live visualization of agent activity');
 
+    stage = el('div', 'rx-stage');
+    root.appendChild(stage);
+    side = el('div', 'rx-side');
+    root.appendChild(side);
+    var detail = el('div', 'rx-detail');
+    detail.id = 'rx-detail';
+    detail.hidden = true;
+    root.appendChild(detail);
+
     canvas = el('canvas', 'rx-canvas');
-    canvas.setAttribute('aria-hidden', 'true');
-    root.appendChild(canvas);
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', 'Reactor core with agent nodes. Click a node for agent details, or a packet for its document.');
+    stage.appendChild(canvas);
     ctx = canvas.getContext('2d');
 
     probe = el('span', 'rx-probe');
-    root.appendChild(probe);
+    stage.appendChild(probe);
+    tip = el('div', 'rx-tip');
+    tip.hidden = true;
+    stage.appendChild(tip);
 
     var tl = el('div', 'rx-hud rx-tl');
     var title = el('div', 'rx-title');
@@ -123,10 +138,11 @@
     tl.appendChild(title);
     hud.count = el('div', 'rx-count', '0');
     tl.appendChild(hud.count);
-    tl.appendChild(el('div', 'rx-count-label', 'OPS PROCESSED TODAY'));
-    root.appendChild(tl);
+    hud.countLabel = el('div', 'rx-count-label', 'OPS PROCESSED TODAY');
+    tl.appendChild(hud.countLabel);
+    stage.appendChild(tl);
 
-    var tr = el('div', 'rx-hud rx-tr');
+    var tr = el('div', 'rx-metrics');
     function metric(label) {
       var m = el('div', 'rx-metric');
       var v = el('b', null, '0');
@@ -139,9 +155,13 @@
     hud.working = metric('WORKING');
     hud.load = metric('CORE LOAD');
     hud.queue = metric('IN FLIGHT');
-    root.appendChild(tr);
+    side.appendChild(tr);
+    var tlRoot = el('div', 'rx-timeline');
+    tlRoot.id = 'rx-timeline';
+    side.appendChild(tlRoot);
 
-    var tk = el('div', 'rx-hud rx-ticker');
+    var tk = el('a', 'rx-hud rx-ticker');
+    tk.addEventListener('click', function (ev) { if (!tk.getAttribute('href')) ev.preventDefault(); });
     hud.tkLabel = el('span', 'rx-tk-label', 'STANDBY');
     hud.tkAgent = el('span', 'rx-tk-agent');
     hud.tkVerb = el('span', 'rx-tk-verb');
@@ -150,17 +170,19 @@
     tk.appendChild(hud.tkAgent);
     tk.appendChild(hud.tkVerb);
     tk.appendChild(hud.tkTarget);
-    root.appendChild(tk);
+    stage.appendChild(tk);
     hud.ticker = tk;
+    bindPointer();
   }
 
   function resize() {
-    var rect = root.getBoundingClientRect();
-    small = rect.width < 640;
+    root.classList.toggle('rx-narrow', root.clientWidth < 880);
+    var rect = stage.getBoundingClientRect();
+    small = rect.width < 560;
     DPR = Math.min(window.devicePixelRatio || 1, small ? 1.75 : 2);
     W = Math.max(280, Math.round(rect.width));
-    H = Math.round(small ? clamp(W * 0.95, 300, 380) : clamp(W * 0.38, 380, 480));
-    root.style.height = H + 'px';
+    H = Math.round(small ? clamp(W * 0.95, 300, 380) : clamp(W * 0.62, 400, 500));
+    stage.style.height = H + 'px';
     canvas.width = Math.round(W * DPR);
     canvas.height = Math.round(H * DPR);
     canvas.style.width = W + 'px';
@@ -257,6 +279,7 @@
   function onFeed(e) {
     var d = e.detail || {};
     stats = d.stats || stats;
+    if (rp.on) { updateHud(); return; } // live events wait while a replay runs
     if (stats && typeof stats.opsToday === 'number') {
       if (opsInit && stats.opsToday + 50 < opsTarget) { opsShownTarget = 0; opsDisp = 0; } // new day
       opsTarget = stats.opsToday;
@@ -285,7 +308,7 @@
     for (var i = 0; i < nodes.length; i++) if (nodes[i].working) c++;
     return c;
   }
-  function epm() { return stats ? stats.events15m / 15 : 0; }
+  function epm() { return rp.on ? rp.epm : (stats ? stats.events15m / 15 : 0); }
 
   function retarget() {
     var w = workingCount();
@@ -301,7 +324,8 @@
     packets.push({
       ev: ev, node: n, t0: now, dur: (read ? 1.1 : 1.6) / (0.8 + load * 0.6),
       curl: (Math.random() < 0.5 ? -1 : 1) * (0.7 + Math.random() * 0.5),
-      color: typeColor(ev.type), size: read ? 1.8 : ev.type === 'alert' ? 4 : 3,
+      color: typeColor(ev.type), size: read ? 1.8 : ev.type === 'alert' ? 4 : 3, replay: !!ev.__replay,
+      hx: 0, hy: 0,
     });
     setTicker('PROCESSING', ev);
   }
@@ -310,6 +334,7 @@
     var key = norm(ev.agent) || 'unknown';
     ensureNode(key, ev.agent, window.OCFeed && window.OCFeed.agentColor ? window.OCFeed.agentColor(key) : '');
     processedLocal++;
+    if (rp.on && ev.__replay) rp.count++;
     opsDisp = opsShownTarget = Math.max(opsShownTarget, opsTarget - queue.length);
     flare = Math.min(1.6, flare + (ev.type === 'alert' ? 0.9 : isRead(ev.type) ? 0.2 : 0.5));
     setTicker('PROCESSED', ev);
@@ -329,11 +354,23 @@
     }
     if (sparks.length > 80) sparks.splice(0, sparks.length - 80);
     processedLocal++;
+    if (rp.on && p.replay) rp.count++;
     setTicker('PROCESSED', ev);
   }
 
   var tickerTimer = 0;
+  function docHref(ev) {
+    if (window.OCFeed && window.OCFeed.docHref) return window.OCFeed.docHref(ev);
+    return ev && ev.detail && /\.md$/i.test(ev.detail) ? '/brain?path=' + encodeURIComponent(ev.detail) : '';
+  }
+  function agentHref(name) { return '/agent?name=' + encodeURIComponent(String(name || '').toLowerCase()); }
+
   function setTicker(label, ev) {
+    tickerEv = ev;
+    var href = docHref(ev);
+    if (href) { hud.ticker.setAttribute('href', href); hud.ticker.title = 'Open ' + ev.detail; }
+    else { hud.ticker.removeAttribute('href'); hud.ticker.title = ''; }
+    if (rp.on) label = label === 'PROCESSING' ? 'REPLAY' : 'REPLAYED';
     hud.tkLabel.textContent = label;
     hud.tkAgent.textContent = ev.agent || 'agent';
     hud.tkVerb.textContent = ev.verb || ev.type || '';
@@ -359,6 +396,11 @@
     hud.working.textContent = w + '/' + nodes.filter(function (n) { return !n.transient; }).length;
     hud.load.textContent = Math.round(load * 100) + '%';
     hud.queue.textContent = String(packets.length + queue.length);
+    if (rp.on) {
+      hud.count.textContent = fmt(rp.count);
+      hud.state.textContent = 'REPLAY ' + rp.label;
+      return;
+    }
     hud.count.textContent = fmt(opsDisp);
     hud.state.textContent = load > 0.7 ? 'HIGH LOAD' : load > 0.35 ? 'ACTIVE' : 'ONLINE';
   }
@@ -550,6 +592,7 @@
         ctx.beginPath(); ctx.arc(pt.x, pt.y, sz, 0, TAU); ctx.fill();
       }
       var head = bez(pk, te);
+      pk.hx = head.x; pk.hy = head.y;
       ctx.fillStyle = rgba(pk.color, 0.18);
       ctx.beginPath(); ctx.arc(head.x, head.y, pk.size * 3.2, 0, TAU); ctx.fill();
     }
@@ -582,6 +625,11 @@
       ctx.strokeStyle = rgba(c, on ? 0.95 : 0.4);
       ctx.fillStyle = on ? rgba(c, 0.9) : 'rgba(0,0,0,0.6)';
       ctx.beginPath(); ctx.arc(pos.x, pos.y, r0, 0, TAU); ctx.fill(); ctx.stroke();
+      if (hover && hover.node === nd) {
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = rgba(col.text, 0.8);
+        ctx.beginPath(); ctx.arc(pos.x, pos.y, r0 + 6, 0, TAU); ctx.stroke();
+      }
       if (on) {
         // orbiting satellite marks a working agent
         var sa = nd.sat;
@@ -639,6 +687,96 @@
     else start();
   }
 
+  /* ── pointer: hover tooltips, click through to agent or document ── */
+  function hitTest(x, y) {
+    var best = null, bd = 1e9;
+    for (var p = 0; p < packets.length; p++) {
+      var pk = packets[p];
+      var d = Math.hypot(pk.hx - x, pk.hy - y);
+      if (d < 16 && d < bd) { bd = d; best = { kind: 'packet', ev: pk.ev }; }
+    }
+    if (best) return best;
+    var r0 = small ? 4.5 : 6;
+    for (var i = 0; i < nodes.length; i++) {
+      var pos = nodePos(nodes[i]);
+      var dn = Math.hypot(pos.x - x, pos.y - y);
+      if (dn < r0 + 12 && dn < bd) { bd = dn; best = { kind: 'node', node: nodes[i], x: pos.x, y: pos.y }; }
+    }
+    if (!best && tickerEv && Math.hypot(cx - x, cy - y) < R * 1.1) best = { kind: 'packet', ev: tickerEv, core: true };
+    return best;
+  }
+
+  function showTip(h, x, y) {
+    if (!h) { tip.hidden = true; return; }
+    tip.textContent = '';
+    if (h.kind === 'node') {
+      var b = el('b', null, h.node.name);
+      tip.appendChild(b);
+      tip.appendChild(el('span', null, h.node.working ? ' \u00b7 working' : ' \u00b7 idle'));
+      tip.appendChild(el('small', null, 'Click for agent details'));
+    } else {
+      var e = h.ev;
+      tip.appendChild(el('b', null, (e.agent || '') + ' ' + (e.verb || '')));
+      tip.appendChild(el('span', null, ' ' + String(e.target || '').toUpperCase()));
+      tip.appendChild(el('small', null, docHref(e) ? (h.core ? 'Last processed. ' : '') + 'Click to open the document' : 'No document for this event'));
+    }
+    tip.hidden = false;
+    var w = tip.offsetWidth, hgt = tip.offsetHeight;
+    tip.style.left = clamp(x + 14, 4, W - w - 4) + 'px';
+    tip.style.top = clamp(y - hgt - 10, 4, H - hgt - 4) + 'px';
+  }
+
+  function bindPointer() {
+    function local(ev) {
+      var r = canvas.getBoundingClientRect();
+      return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+    }
+    canvas.addEventListener('pointermove', function (ev) {
+      var p = local(ev);
+      hover = hitTest(p.x, p.y);
+      var linkable = hover && (hover.kind === 'node' || docHref(hover.ev));
+      canvas.style.cursor = linkable ? 'pointer' : 'default';
+      showTip(hover, p.x, p.y);
+      if (!running) drawFrame(clock);
+    });
+    canvas.addEventListener('pointerleave', function () { hover = null; tip.hidden = true; canvas.style.cursor = 'default'; });
+    canvas.addEventListener('click', function (ev) {
+      var p = local(ev);
+      var h = hitTest(p.x, p.y);
+      if (!h) return;
+      var href = h.kind === 'node' ? agentHref(h.node.key) : docHref(h.ev);
+      if (!href) return;
+      if (ev.metaKey || ev.ctrlKey) window.open(href, '_blank'); else location.href = href;
+    });
+  }
+
+  /* ── replay (driven by public/swarm-timeline.js) ─────────────── */
+  function onReplay(e) {
+    var d = e.detail || {};
+    if (d.action === 'start') {
+      rp.on = true; rp.count = 0; rp.label = d.label || ''; rp.epm = 0;
+      queue.length = 0;
+      root.classList.add('rx-replaying');
+      hud.countLabel.textContent = 'OPS REPLAYED';
+    } else if (d.action === 'tick') {
+      rp.label = d.label || rp.label;
+      if (typeof d.epm === 'number') rp.epm = d.epm;
+      retarget();
+    } else if (d.action === 'events' && rp.on) {
+      (d.events || []).forEach(function (ev) { ev.__replay = true; queue.push(ev); });
+      var L = lim();
+      while (queue.length > L.queue) queue.shift();
+      if (reduced) { while (queue.length) intakeNow(queue.shift()); drawFrame(0); }
+    } else if (d.action === 'stop') {
+      rp.on = false;
+      queue.length = 0;
+      root.classList.remove('rx-replaying');
+      hud.countLabel.textContent = 'OPS PROCESSED TODAY';
+      retarget();
+    }
+    updateHud();
+  }
+
   function init() {
     root = document.getElementById('rx-root');
     if (!root || !document.createElement('canvas').getContext) return;
@@ -647,6 +785,7 @@
     root.classList.toggle('rx-reduced', reduced);
     window.addEventListener('oc-feed', onFeed);
     window.addEventListener('oc-roster', onRoster);
+    window.addEventListener('oc-replay', onReplay);
     var rt = 0;
     window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(resize, 150); });
     document.addEventListener('visibilitychange', function () { if (document.hidden) stop(); else start(); });
@@ -670,9 +809,15 @@
   }
 
   window.OCReactor = {
+    typeColor: function (t) { return typeColor(t); },
+    _nodes: function () {
+      return nodes.map(function (n) { var p = nodePos(n); return { key: n.key, name: n.name, x: p.x, y: p.y }; });
+    },
+    rgba: rgba,
     _debug: function () {
       return { running: running, reduced: reduced, nodes: nodes.length, working: workingCount(), packets: packets.length,
-        queue: queue.length, processed: processedLocal, load: load, ops: Math.floor(opsDisp), small: small };
+        queue: queue.length, processed: processedLocal, load: load, ops: Math.floor(opsDisp), small: small,
+        replay: rp.on, replayCount: rp.count };
     },
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

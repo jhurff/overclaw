@@ -54,6 +54,10 @@
     .ev-default      { background:rgba(75,85,99,.12);   color:var(--oc-text-muted); }
 
     /* ── Agent chip ───────────────────────────────────────────────────── */
+    a.ag-chip, a.ev-doc-link { text-decoration:none; }
+    a.ag-chip:hover, a.ev-doc-link:hover { text-decoration:underline; }
+    tr.ev-has-doc { cursor:pointer; }
+    tr.ev-has-doc:hover td { background:var(--oc-bg-hover, rgba(255,255,255,.04)); }
     .ag-chip { display:inline-flex; align-items:center; gap:4px; font-size:11.5px;
                font-weight:600; white-space:nowrap; }
 
@@ -255,18 +259,22 @@
         const isNew   = flashNew && i < 10 && e.ts > prevTopTs;
         const errCls  = e.ok === false ? ' ev-err' : '';
 
-        return `<tr${isNew ? ' class="new-row"' : ''}>
+        const docHref = e.detail && /\.md$/i.test(e.detail) ? '/brain?path=' + encodeURIComponent(e.detail) : '';
+        const rowCls = [isNew ? 'new-row' : '', docHref ? 'ev-has-doc' : ''].filter(Boolean).join(' ');
+        return `<tr${rowCls ? ' class="' + rowCls + '"' : ''}${docHref ? ' data-href="' + esc(docHref) + '" title="Open ' + esc(e.detail) + '"' : ''}>
           <td class="ev-time">${fmtTime(e.ts)}</td>
           <td><span class="${pillCls}">${label}</span></td>
           <td>
-            <span class="ag-chip" style="color:${m.color}">
-              ${m.emoji} ${m.label || e.agent}
-            </span>
+            <a class="ag-chip" style="color:${m.color}" href="/agent?name=${encodeURIComponent(e.agent)}" title="Open ${esc(e.agent)} details">
+              ${m.emoji} ${esc(m.label || e.agent)}
+            </a>
           </td>
           <td><span class="ev-summary${errCls}" title="${esc(e.summary||'')}">${esc(e.summary||' - ')}</span></td>
           <td>
             ${e.detail
-              ? `<span class="ev-detail" title="${esc(e.detail)}">${esc(shortPath(e.detail))}</span>`
+              ? (docHref
+                  ? `<a class="ev-detail ev-doc-link" href="${esc(docHref)}" title="${esc(e.detail)}">${esc(shortPath(e.detail))}</a>`
+                  : `<span class="ev-detail" title="${esc(e.detail)}">${esc(shortPath(e.detail))}</span>`)
               : '<span style="color:var(--oc-text-faint)"> - </span>'}
           </td>
         </tr>`;
@@ -325,7 +333,16 @@
 
     loadFeed(false);
     startAutoRefresh();
-  </script>
+  
+    // Row click opens the document the event touched; links inside keep their own target.
+    document.getElementById('feedBody').addEventListener('click', function (ev) {
+      if (ev.target.closest('a')) return;
+      const tr = ev.target.closest('tr[data-href]');
+      if (!tr) return;
+      const href = tr.getAttribute('data-href');
+      if (ev.metaKey || ev.ctrlKey) window.open(href, '_blank'); else location.href = href;
+    });
+</script>
 <%- include('partials/chrome-end') %>
 </body>
 </html>

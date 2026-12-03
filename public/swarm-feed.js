@@ -29,6 +29,7 @@
   var timer = null;
   var polling = false;
   var chipsOn = loadChips();
+  var replay = { on: false, label: '' };
 
   function loadChips() {
     var on = {};
@@ -69,6 +70,16 @@
     var h = 0;
     for (var i = 0; i < n.length; i++) h = (h * 31 + n.charCodeAt(i)) >>> 0;
     return 'var(--oc-series-' + ((h % 8) + 1) + ')';
+  }
+
+  /* Links: agent detail page and the Brain document an event touched. */
+  function agentHref(name) { return '/agent?name=' + encodeURIComponent(String(name || '').toLowerCase()); }
+  function docHref(e) {
+    var p = e && e.detail;
+    return p && /\.md$/i.test(p) ? '/brain?path=' + encodeURIComponent(p) : '';
+  }
+  function clock(ts) {
+    return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
 
   function chipFor(type) {
@@ -135,6 +146,14 @@
 
     els.list = el('ul', 'lf-list');
     els.list.setAttribute('aria-live', 'off');
+    // A click anywhere on a row opens the document it touched (links inside keep their own target).
+    els.list.addEventListener('click', function (ev) {
+      if (ev.target.closest('a')) return;
+      var li = ev.target.closest('li[data-href]');
+      if (!li) return;
+      var href = li.getAttribute('data-href');
+      if (ev.metaKey || ev.ctrlKey) window.open(href, '_blank'); else location.href = href;
+    });
     panel.appendChild(els.list);
     root.appendChild(panel);
   }
@@ -154,17 +173,24 @@
     li.dataset.id = e.id;
     li.dataset.ts = String(e.ts);
 
+    var href = docHref(e);
+    if (href) { li.dataset.href = href; li.className += ' lf-has-doc'; li.title = 'Open ' + e.detail; }
+
     var r1 = el('div', 'lf-r1');
-    var time = el('span', 'lf-time', relTime(e.ts));
+    var time = el('span', 'lf-time', replay.on ? clock(e.ts) : relTime(e.ts));
     time.dataset.ts = String(e.ts);
     r1.appendChild(time);
     var dot = el('span', 'lf-dot', (e.agent || '?').charAt(0));
     dot.style.background = agentColor(e.agent);
     dot.setAttribute('aria-hidden', 'true');
     r1.appendChild(dot);
-    r1.appendChild(el('b', 'lf-agent', e.agent));
+    var who = el('a', 'lf-agent', e.agent);
+    who.href = agentHref(e.agent);
+    who.title = 'Open ' + e.agent + ' details';
+    r1.appendChild(who);
     r1.appendChild(el('span', 'lf-verb lf-verb-' + String(e.verb).replace(/[^a-z-]/g, ''), e.verb));
-    var target = el('span', 'lf-target', e.target || '');
+    var target = el(href ? 'a' : 'span', 'lf-target' + (href ? ' lf-doc-link' : ''), e.target || '');
+    if (href) target.href = href;
     target.title = e.detail || e.target || '';
     r1.appendChild(target);
     if (e.ok === false) {
@@ -256,6 +282,14 @@
     tickLabel();
   }
   function tickLabel() {
+    if (replay.on) {
+      els.live.classList.remove('is-stale');
+      els.live.classList.add('is-replay');
+      els.liveLabel.textContent = 'REPLAY ' + replay.label;
+      els.updated.textContent = 'live paused';
+      return;
+    }
+    els.live.classList.remove('is-replay');
     var age = lastOkAt ? Math.round((Date.now() - lastOkAt) / 1000) : null;
     var stale = age === null || age > 20;
     els.live.classList.toggle('is-stale', stale);
@@ -263,6 +297,7 @@
     els.updated.textContent = age === null ? 'connecting' : (age < 3 ? 'updated now' : 'updated ' + age + 's ago');
   }
   function tickTimes() {
+    if (replay.on) return;
     var spans = els.list.querySelectorAll('.lf-time');
     for (var i = 0; i < spans.length; i++) spans[i].textContent = relTime(Number(spans[i].dataset.ts));
   }
@@ -291,12 +326,11 @@
       renderAll();
     } else if (incoming.length) {
       events = incoming.concat(events).sort(function (a, b) { return b.ts - a.ts; }).slice(0, MAX_EVENTS * 2);
-      insertLive(incoming);
-      renderChipCounts();
+      if (!replay.on) { insertLive(incoming); renderChipCounts(); }
     }
     renderStats();
     refreshRoster();
-    emit('oc-feed', { events: incoming, stats: stats, initial: !!initial, serverTime: lastServerTime });
+    emit('oc-feed', { events: incoming, stats: stats, initial: !!initial, serverTime: lastServerTime, replay: false });
     return incoming.length;
   }
 
@@ -430,7 +464,26 @@
     });
   }
 
-  window.OCFeed = { refreshRoster: refreshRoster, nowMs: nowMs, agentColor: agentColor, snapshot: function () { return { events: events.slice(0, 40), stats: stats }; }, _debug: function () { return { events: events, stats: stats }; } };
+  /* Replay: the timeline pushes historical events through the list instead of live ones. */
+  function enterReplay(label) {
+    if (!replay.on) { replay.on = true; els.list.textContent = ''; els.list.appendChild(el('li', 'lf-empty', 'Replaying\u2026')); }
+    setReplayLabel(label);
+  }
+  function setReplayLabel(label) { replay.label = label || ''; tickLabel(); }
+  function replayPush(list) {
+    if (!replay.on || !list || !list.length) return;
+    insertLive(list);
+  }
+  function exitReplay() {
+    if (!replay.on) return;
+    replay.on = false;
+    renderAll();
+    tickLabel();
+  }
+
+  window.OCFeed = {
+    agentHref: agentHref, docHref: docHref, enterReplay: enterReplay, setReplayLabel: setReplayLabel,
+    replayPush: replayPush, exitReplay: exitReplay, isReplay: function () { return replay.on; }, refreshRoster: refreshRoster, nowMs: nowMs, agentColor: agentColor, snapshot: function () { return { events: events.slice(0, 40), stats: stats }; }, _debug: function () { return { events: events, stats: stats }; } };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
