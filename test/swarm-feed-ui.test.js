@@ -185,6 +185,72 @@ test('live feed panel, polling and roster status', { timeout: 120000, skip: !CHR
       return c && c.textContent === 'Working';
     }, { timeout: 12000 });
 
+    // Links: agent names open the agent page, rows open the document.
+    const links = await page.evaluate(() => {
+      const li = Array.from(document.querySelectorAll('#lf-root .lf-item'))
+        .find(n => n.querySelector('.lf-agent').textContent === 'agent-a');
+      return {
+        agentHref: li.querySelector('a.lf-agent').getAttribute('href'),
+        rowHref: li.dataset.href,
+        targetHref: (li.querySelector('a.lf-target') || {}).href || '',
+        rosterHref: document.querySelector('.agent-card[data-agent="agenta"] a.ac-name').getAttribute('href'),
+      };
+    });
+    assert.equal(links.agentHref, '/agent?name=agent-a');
+    assert.match(links.rowHref, /^\/brain\?path=05%20-%20Research%2F/);
+    assert.ok(links.targetHref.includes('/brain?path='));
+    assert.equal(links.rosterHref, '/agent?name=agent-a');
+
+    // Reactor nodes are clickable: hovering one shows a pointer and a tooltip.
+    const node = await page.evaluate(() => {
+      const r = document.querySelector('#rx-root canvas.rx-canvas').getBoundingClientRect();
+      const n = window.OCReactor._nodes().find(x => x.key === 'agenta' || x.key === 'agent-a');
+      return n && { x: r.left + n.x, y: r.top + n.y };
+    });
+    assert.ok(node, 'agent-a node exists');
+    await page.mouse.move(node.x, node.y);
+    await page.waitForFunction(() => {
+      const t = document.querySelector('#rx-root .rx-tip');
+      return t && !t.hidden && /agent-a/.test(t.textContent);
+    }, { timeout: 5000 });
+    assert.equal(await page.evaluate(() => document.querySelector('#rx-root canvas.rx-canvas').style.cursor), 'pointer');
+
+    // Time-range API and the timeline panel.
+    assert.equal((await fetch(base + '/api/feed/range')).status, 401);
+    const rng = await (await fetch(base + '/api/feed/range?from=' + (Date.now() - 3600e3), H)).json();
+    assert.ok(rng.buckets.length > 0 && rng.total >= 3);
+    assert.ok(rng.buckets.reduce((n, b) => n + b.total, 0) >= 3);
+    const rb = await (await fetch(base + '/api/feed/range?agent=agent-b', H)).json();
+    assert.ok(rb.events.length >= 1 && rb.events.every(e => e.agent === 'agent-b'));
+    await page.waitForFunction(() => window.OCTimeline && window.OCTimeline._state().loaded && window.OCTimeline._state().total >= 3, { timeout: 20000 });
+    await page.evaluate(() => window.OCTimeline.select(Date.now() - 3600e3, Date.now() + 1000));
+    await page.waitForFunction(() => document.querySelectorAll('#rx-detail .tl-dlist li a.tl-dagent').length >= 3);
+    const det = await page.evaluate(() => Array.from(document.querySelectorAll('#rx-detail .tl-dlist li')).map(li => ({
+      agent: li.querySelector('a.tl-dagent').getAttribute('href'), href: li.dataset.href || '',
+    })));
+    assert.ok(det.some(d => d.agent === '/agent?name=agent-a'));
+    assert.ok(det.some(d => d.href.startsWith('/brain?path=')));
+
+    // Replay pushes history through the feed and the reactor, then LIVE returns.
+    await page.select('#rx-timeline select[aria-label="Replay speed"]', '300');
+    await page.evaluate(() => window.OCTimeline.replay(Date.now() - 10 * 60e3, Date.now() + 1000));
+    await page.waitForFunction(() => /REPLAY/.test(document.querySelector('.lf-live').textContent)
+      && /REPLAY/.test(document.querySelector('#rx-root .rx-state').textContent), { timeout: 5000 });
+    await page.waitForFunction(() => window.OCReactor._debug().replayCount >= 1
+      && document.querySelectorAll('#lf-root .lf-item').length >= 1, { timeout: 15000 });
+    await page.evaluate(() => window.OCTimeline.live());
+    await page.waitForFunction(() => /LIVE/.test(document.querySelector('.lf-live').textContent)
+      && !window.OCReactor._debug().replay && /LIVE/.test(document.querySelector('#rx-timeline .tl-mode').textContent), { timeout: 5000 });
+
+    // Agent detail page: gated, shows tasks with document links.
+    const lockedAgent = await fetch(base + '/agent?name=agent-a', { redirect: 'manual', headers: { accept: 'text/html' } });
+    assert.equal(lockedAgent.status, 302);
+    assert.match(lockedAgent.headers.get('location'), /^\/login\?next=%2Fagent/);
+    const agentHtml = await (await fetch(base + '/agent?name=agent-a', H)).text();
+    assert.match(agentHtml, /Demo task title/);
+    assert.match(agentHtml, /\/brain\?path=03%20-%20Agents%2FCoordination%2FTasks%2FTASK-DEMO-1\.md/);
+    assert.match(agentHtml, /Seed Note/);
+
     // /activity honors ?agent=
     await page.goto(base + '/activity?agent=agent-b', { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => document.querySelectorAll('#feedBody tr').length > 0 && !document.querySelector('#feedBody .feed-empty'));
@@ -195,6 +261,12 @@ test('live feed panel, polling and roster status', { timeout: 120000, skip: !CHR
     assert.equal(rows.selected, 'agent-b');
     assert.ok(rows.agents.length >= 1);
     assert.ok(rows.agents.every(t => t.includes('agent-b')));
+    const actLinks = await page.evaluate(() => ({
+      chip: document.querySelector('#feedBody a.ag-chip').getAttribute('href'),
+      row: (document.querySelector('#feedBody tr[data-href]') || { dataset: {} }).dataset.href || '',
+    }));
+    assert.equal(actLinks.chip, '/agent?name=agent-b');
+    assert.match(actLinks.row, /^\/brain\?path=/);
   } finally {
     if (browser) await browser.close();
     child.kill();

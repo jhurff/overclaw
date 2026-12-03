@@ -185,3 +185,56 @@ test('noteGist skips boilerplate lines', () => {
   assert.equal(feed.taskActionFromHeading('## \ud83d\udd34 Blocked'), 'blocked');
   assert.equal(feed.taskActionFromHeading('## \ud83d\udcdd Progress Note \u2014 now'), 'noted');
 });
+
+test('range query buckets by type and agent, with filters', () => {
+  const { dir, store } = tmpStore();
+  try {
+    const now = Date.now();
+    const T = now + 1000;
+    restWrite(store, 'agent-a', '05 - Research/Range Note.md', '# Range\n', 'r');
+    store.logActivity('agent-b', 'read', '05 - Research/Range Note.md');
+    store.logActivity('agent-b', 'search', null);
+    // Push one read back 40 minutes so it lands in an earlier bucket.
+    store.logActivity('agent-c', 'read', '05 - Research/Old Note.md');
+    store.db.prepare("UPDATE brain_activity SET ts = ? WHERE agent = 'agent-c'").run(now - 40 * 60e3);
+
+    const r = feed.rangeQuery(store, { from: T - 3600e3, to: T }, now + 1000);
+    assert.equal(r.bucketMs, 30e3); // 1h / 30s = 120 buckets
+    assert.equal(r.buckets.length, 120);
+    const sum = r.buckets.reduce((n, b) => n + b.total, 0);
+    assert.equal(sum, 4);
+    assert.equal(r.total, 4);
+    const old = r.buckets.find(b => b.agents['agent-c']);
+    assert.ok(old && old.t <= now - 39 * 60e3);
+    assert.equal(old.types.brain_read, 1);
+    const last = r.buckets.filter(b => b.total).pop();
+    assert.equal(last.types.brain_write, 1);
+    assert.ok(r.events.every((e, i, a) => i === 0 || a[i - 1].ts >= e.ts), 'newest first');
+
+    const b = feed.rangeQuery(store, { from: T - 3600e3, to: T, agent: 'agent-b' }, now + 1000);
+    assert.equal(b.filtered, true);
+    assert.equal(b.total, 2);
+    assert.ok(b.events.every(e => e.agent === 'agent-b'));
+    assert.equal(b.buckets.reduce((n, x) => n + x.total, 0), 2);
+
+    const t = feed.rangeQuery(store, { from: T - 3600e3, to: T, type: 'brain_write,alert' }, now + 1000);
+    assert.deepEqual(t.events.map(e => e.type), ['brain_write']);
+    const q = feed.rangeQuery(store, { from: T - 3600e3, to: T, q: 'old note' }, now + 1000);
+    assert.deepEqual(q.events.map(e => e.agent), ['agent-c']);
+
+    // until bound excludes later events; bad params fall back to the last hour
+    const early = feed.rangeQuery(store, { from: now - 3600e3, to: now - 30 * 60e3 }, now + 1000);
+    assert.equal(early.total, 1);
+    const def = feed.rangeQuery(store, { from: 'x', to: 'y' }, now + 1000);
+    assert.equal(def.to - def.from, 3600e3);
+    assert.equal(feed.pickBucket(7 * 86400e3), 2 * 3600e3);
+  } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('registry link markup becomes plain names', () => {
+  const { unwikilink } = require('../lib/VaultReader');
+  assert.equal(unwikilink('[[#agent-a]]'), 'agent-a');
+  assert.equal(unwikilink('[[Some Page|agent-b]]'), 'agent-b');
+  assert.equal(unwikilink('[[Page#agent-c]] and text'), 'agent-c and text');
+  assert.equal(unwikilink('plain'), 'plain');
+});

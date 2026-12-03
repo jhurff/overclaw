@@ -260,7 +260,7 @@
           <td>
             <div class="oc-row-name">
               <span style="font-size:1.1rem;color:${r.color}">${r.emoji}</span>
-              <span style="font-weight:700;color:${r.color}">${r.name}</span>
+              <a href="/agent?name=${encodeURIComponent(String(r.name).toLowerCase())}" style="font-weight:700;color:${r.color};text-decoration:none" title="Open ${r.name} details">${r.name}</a>
             </div>
           </td>
           <td class="${r.type ? '' : 'dim'}">${r.type || '-'}</td>
