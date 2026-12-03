@@ -543,7 +543,7 @@
       if (r) startReplay(r.a, r.b);
       return;
     }
-    if (rp.playing) { rp.playing = false; cancelAnimationFrame(rp.raf); setMode(); return; }
+    if (rp.playing) { rp.playing = false; cancelAnimationFrame(rp.raf); pushTick(); draw(); setMode(); return; }
     if (rp.t >= rp.b) seek(rp.a);
     rp.playing = true;
     rp.last = 0;
