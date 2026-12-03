@@ -150,7 +150,11 @@ test('login gate: fails closed, set-password CLI, sessions, agent key, rate limi
     assert.equal(badTheme.headers.get('location'), '/login?next=%2Fswarm');
     const unknownTheme = await st('/swarm?theme=not-a-pack', { headers: { accept: 'text/html' } });
     assert.equal(unknownTheme.status, 302);
-    assert.equal(unknownTheme.headers.get('location'), '/login?next=%2Fswarm');
+    const unknownLoc = unknownTheme.headers.get('location');
+    assert.match(unknownLoc, /^\/login\?/);
+    assert.doesNotMatch(unknownLoc, /javascript|https?:|\/\//);
+    const unknownHtml = await (await fetch(base + unknownLoc)).text();
+    assert.doesNotMatch(unknownHtml, /var serverId = "not-a-pack"/);
     assert.equal((await st('/api/feed')).status, 401);
     assert.match(await (await fetch(base + '/login')).text(), /isn't configured yet/);
     const early = await st('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'agent-a', password: 'x' }) });

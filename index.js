@@ -166,7 +166,6 @@ const auth = createAuth({
   brainStore,
   mcpApiKey: process.env.MCP_API_KEY || ocConfig.mcpApiKey || null,
   bcrypt: require('bcrypt'),
-  themeStore,
 });
 app.get('/healthz', (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ ok: true }); });
 app.use(auth.gate);
