@@ -71,6 +71,27 @@
     for (var i = 0; i < n.length; i++) h = (h * 31 + n.charCodeAt(i)) >>> 0;
     return 'var(--oc-series-' + ((h % 8) + 1) + ')';
   }
+  function agentTextColor(key) {
+    var raw = agentColor(key);
+    var C = window.OCContrast;
+    var bg = (window.ocToken && window.ocToken('--oc-bg-card')) || '';
+    var resolved = C && C.resolvePaint ? C.resolvePaint(raw) : raw;
+    return (C && bg && C.clampToContrast(resolved, bg, C.AA_TEXT)) || raw;
+  }
+  function paintDot(dot, key) {
+    if (!dot) return;
+    var raw = agentColor(key);
+    var C = window.OCContrast;
+    var bg = (window.ocToken && window.ocToken('--oc-bg-card')) || '';
+    var resolved = C && C.resolvePaint ? C.resolvePaint(raw) : raw;
+    var fill = (C && bg && C.clampToContrast(resolved, bg, C.AA_UI)) || raw;
+    dot.style.background = fill;
+    dot.setAttribute('data-oc-fill', raw);
+    if (C && C.inkColor) {
+      var letter = C.inkColor(C.resolvePaint ? C.resolvePaint(fill) : fill, C.AA_TEXT);
+      if (letter) dot.style.color = letter;
+    }
+  }
 
   /* Links: agent detail page and the Brain document an event touched. */
   function agentHref(name) { return '/agent?name=' + encodeURIComponent(String(name || '').toLowerCase()); }
@@ -183,7 +204,7 @@
     time.dataset.ts = String(e.ts);
     r1.appendChild(time);
     var dot = el('span', 'lf-dot', (e.agent || '?').charAt(0));
-    dot.style.background = agentColor(e.agent);
+    paintDot(dot, e.agent);
     dot.setAttribute('aria-hidden', 'true');
     r1.appendChild(dot);
     var who = el('a', 'lf-agent', e.agent);
@@ -410,7 +431,7 @@
     for (var d = 0; d < dots.length; d++) {
       var dot = dots[d].querySelector('.lf-dot');
       var nm = dots[d].querySelector('.lf-agent');
-      if (dot && nm) dot.style.background = agentColor(nm.textContent);
+      if (dot && nm) paintDot(dot, nm.textContent);
     }
 
     for (var i = 0; i < cards.length; i++) {
@@ -485,7 +506,7 @@
 
   window.OCFeed = {
     agentHref: agentHref, docHref: docHref, enterReplay: enterReplay, setReplayLabel: setReplayLabel,
-    replayPush: replayPush, exitReplay: exitReplay, isReplay: function () { return replay.on; }, refreshRoster: refreshRoster, nowMs: nowMs, agentColor: agentColor, snapshot: function () { return { events: events.slice(0, 40), stats: stats }; }, _debug: function () { return { events: events, stats: stats }; } };
+    replayPush: replayPush, exitReplay: exitReplay, isReplay: function () { return replay.on; }, refreshRoster: refreshRoster, nowMs: nowMs, agentColor: agentColor, agentTextColor: agentTextColor, snapshot: function () { return { events: events.slice(0, 40), stats: stats }; }, _debug: function () { return { events: events, stats: stats }; } };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();

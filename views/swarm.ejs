@@ -662,7 +662,7 @@
       }
       // Agent rows
       for (const agent of agents) {
-        html += `<div class="hm-agent-label" style="color:${(scales[agent.name]||defaultScale)[3]}">${agent.name}</div>`;
+        html += `<div class="hm-agent-label" data-oc-ink="${(scales[agent.name]||defaultScale)[3]}" style="color:${cardInk((scales[agent.name]||defaultScale)[3])}">${agent.name}</div>`;
         agent.counts.forEach((n, i) => {
           const bg  = cellColor(agent.name, n);
           const tip = `${agent.name} · ${dayLabels[i]} · ${n} commit${n!==1?'s':''}`;
@@ -670,6 +670,14 @@
         });
       }
       grid.innerHTML = html;
+      if (window.OCContrast && window.OCContrast.recolorAgents) window.OCContrast.recolorAgents();
+    }
+
+    function cardInk(color) {
+      var C = window.OCContrast;
+      var bg = (window.ocToken && window.ocToken('--oc-bg-card')) || '';
+      var raw = (C && C.resolvePaint) ? C.resolvePaint(color) : color;
+      return (C && bg && C.clampToContrast(raw, bg, C.AA_TEXT)) || color;
     }
 
     /* ── Sparkline renderer (per-agent heartbeat history) ── */
@@ -679,6 +687,7 @@
       const n      = days.length;
       const max    = Math.max(...counts, 1);
       const total  = counts.reduce((a, b) => a + b, 0);
+      const ink = cardInk(color);
       const W = 100, H = 20, barW = W / n;
 
       let rects = '';
@@ -697,11 +706,11 @@
           } catch { tipEl = '/>'; }
         }
         rects += '<rect x="' + bx + '" y="' + by + '" width="' + (barW - 1.5).toFixed(1)
-          + '" height="' + bh.toFixed(1) + '" fill="' + color + '" opacity="' + op + '" rx="1.5"' + tipEl;
+          + '" height="' + bh.toFixed(1) + '" fill="' + ink + '" data-oc-ink="' + color + '" opacity="' + op + '" rx="1.5"' + tipEl;
       }
       // subtle baseline
       rects += '<line x1="0" y1="' + H + '" x2="' + W + '" y2="' + H
-        + '" stroke="' + color + '" stroke-opacity="0.15" stroke-width="0.75"/>';
+        + '" stroke="' + ink + '" data-oc-ink="' + color + '" stroke-opacity="0.15" stroke-width="0.75"/>';
 
       // day-of-week labels
       const dayLabels = days.map(function(d) {
@@ -712,13 +721,13 @@
         catch  { return '\u00b7'; }
       });
       const lblRow = dayLabels.map(function(l, i) {
-        return '<span style="font-size:.55rem;color:' + (i === n - 1 ? color : 'var(--oc-text-faint)')
+        return '<span' + (i === n - 1 ? ' data-oc-ink="' + color + '"' : '') + ' style="font-size:.55rem;color:' + (i === n - 1 ? ink : 'var(--oc-text-faint)')
           + ';font-weight:' + (i === n - 1 ? '700' : '400') + '">' + l + '</span>';
       }).join('');
 
       return '<div class="ac-sparkline">'
         + '<div class="ac-sparkline-hdr"><span>\u{1F493} 7d history</span>'
-        + '<span class="ac-sparkline-total" style="color:' + color + '">' + total + '</span></div>'
+        + '<span class="ac-sparkline-total" data-oc-ink="' + color + '" style="color:' + ink + '">' + total + '</span></div>'
         + '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="20" preserveAspectRatio="none" style="display:block;margin-bottom:2px">'
         + rects + '</svg>'
         + '<div style="display:flex;justify-content:space-around">' + lblRow + '</div>'
@@ -889,9 +898,9 @@
         }
         const globeIcon = `<span class="ac-brain-globe ${globeCls}" data-tip="${globeTip}" title="${globeTip}">🌐</span>`;
 
-        return `<div class="agent-card" data-agent="${ag.name.toLowerCase().replace(/[^a-z0-9]/g, '')}">
+        return `<div class="agent-card" data-agent="${ag.name.toLowerCase().replace(/[^a-z0-9]/g, '')}" data-color="${ag.color}">
           <div class="ac-header">
-            <a class="ac-name" style="color:${ag.color}" href="/agent?name=${encodeURIComponent(ag.name.toLowerCase())}" title="Open ${ag.name} details">${ag.name}</a>
+            <a class="ac-name" data-oc-ink="${ag.color}" style="color:${cardInk(ag.color)}" href="/agent?name=${encodeURIComponent(ag.name.toLowerCase())}" title="Open ${ag.name} details">${ag.name}</a>
             ${globeIcon}
             <span class="lf-state is-idle">Idle</span>
             <span class="hc-dot ${dotCls(date)}"></span>
@@ -916,6 +925,7 @@
           </div>
         </div>`;
       }).join('');
+      if (window.OCContrast && window.OCContrast.recolorAgents) window.OCContrast.recolorAgents();
     }
     fetch('/api/brain/stats').then(r=>r.json()).then(d => {
       if (d.last_updated)
