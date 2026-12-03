@@ -697,3 +697,88 @@ test('feed badge chips are solid dark chips so they read on light and dark packs
   }
   assert.ok(chip);
 });
+
+// ---------------------------------------------------------------------------
+// Agent name colors (clamped per pack) and status pills on cards.
+// ---------------------------------------------------------------------------
+const { uniqueAgentColorValues } = require('../lib/instanceConfig');
+const { clampToContrast, inkColor, toHex, rgbToHsl } = require('../lib/contrast');
+
+test('every configured agent color, clamped, meets AA text on the card in every pack', () => {
+  const { store } = tempStore();
+  const swatches = uniqueAgentColorValues();
+  assert.ok(swatches.length >= 12, 'expected the roster and heatmap palettes');
+  const failures = [];
+  for (const pack of store.list().filter(p => p.builtin)) {
+    const card = pack.tokens['--oc-bg-card'];
+    for (const raw of swatches) {
+      const before = contrast(raw, card);
+      const painted = clampToContrast(raw, card, AA_TEXT);
+      const after = contrast(painted, card);
+      if (after == null || after + 1e-9 < AA_TEXT) {
+        failures.push(`${pack.id}: ${raw} clamped to ${painted} on --oc-bg-card is ${after == null ? 'n/a' : after.toFixed(2)}:1`);
+        continue;
+      }
+      // Hue is preserved unless we had to fall back to black or white.
+      if (painted !== '#000000' && painted !== '#ffffff') {
+        const a = rgbToHsl(parseColor(raw));
+        const b = rgbToHsl(parseColor(painted));
+        const dh = Math.min(Math.abs(a.h - b.h), 1 - Math.abs(a.h - b.h));
+        if (dh > 0.02) failures.push(`${pack.id}: ${raw} -> ${painted} changed hue by ${(dh * 360).toFixed(1)} deg`);
+      }
+      // A fill used as a graphic (the small initial) meets 3:1 on the card.
+      // The clamped text color already does; also check the 3:1 clamp itself.
+      const fill = clampToContrast(raw, card, AA_UI);
+      const fillRatio = contrast(fill, card);
+      if (fillRatio == null || fillRatio + 1e-9 < AA_UI) {
+        failures.push(`${pack.id}: ${raw} fill ${fill} on --oc-bg-card is ${fillRatio == null ? 'n/a' : fillRatio.toFixed(2)}:1`);
+      }
+      const letter = inkColor(fill, AA_TEXT);
+      const letterRatio = contrast(letter, fill);
+      if (letterRatio == null || letterRatio + 1e-9 < AA_TEXT) {
+        failures.push(`${pack.id}: letter ${letter} on fill ${fill} is ${letterRatio == null ? 'n/a' : letterRatio.toFixed(2)}:1`);
+      }
+      void before;
+    }
+  }
+  assert.equal(failures.length, 0, failList(failures));
+});
+
+test('status pills and card text tokens meet AA in every built-in pack', () => {
+  const { store } = tempStore();
+  const failures = [];
+  const chipBg = FEED_CSS.match(/--lf-badge-bg:\s*(#[0-9a-f]{6})/i)[1];
+  const chipFg = {
+    working: FEED_CSS.match(/--lf-orange:\s*(#[0-9a-f]{6})/i)[1],
+  };
+  for (const pack of store.list().filter(p => p.builtin)) {
+    const tok = pack.tokens;
+    // Card is a primary reading surface: body, muted, heading, link on the card.
+    for (const fg of ['--oc-text', '--oc-text-heading', '--oc-text-muted', '--oc-text-link', '--oc-accent-text']) {
+      const r = contrast(tok[fg], tok['--oc-bg-card']);
+      if (r == null || r + 1e-9 < AA_TEXT) failures.push(`${pack.id}: ${fg} on --oc-bg-card is ${r == null ? 'n/a' : r.toFixed(2)}:1`);
+    }
+    // Idle pill: muted text on sunken (not on the translucent hover wash).
+    const idle = contrast(tok['--oc-text-muted'], tok['--oc-bg-sunken']);
+    if (idle == null || idle + 1e-9 < AA_TEXT) {
+      failures.push(`${pack.id}: idle pill --oc-text-muted on --oc-bg-sunken is ${idle == null ? 'n/a' : idle.toFixed(2)}:1`);
+    }
+    // Working pill: solid dark chip, same in every pack.
+    const working = contrast(chipFg.working, chipBg);
+    if (working == null || working + 1e-9 < AA_TEXT) {
+      failures.push(`${pack.id}: working pill is ${working == null ? 'n/a' : working.toFixed(2)}:1`);
+    }
+  }
+  assert.match(FEED_CSS, /\.lf-state\.is-idle\s*\{[^}]*background:\s*var\(--oc-bg-sunken\)/s);
+  assert.doesNotMatch(FEED_CSS, /\.lf-state\.is-idle\s*\{[^}]*--oc-bg-hover/s);
+  assert.equal(failures.length, 0, failList(failures));
+});
+
+test('clampToContrast leaves a passing color alone and snaps 8-bit hex over the line', () => {
+  const already = clampToContrast('#1a1a1a', '#ffffff', AA_TEXT);
+  assert.equal(already, toHex('#1a1a1a'));
+  const painted = clampToContrast('#eab308', '#ffffff', AA_TEXT);
+  assert.ok(contrast(painted, '#ffffff') + 1e-9 >= AA_TEXT);
+  assert.notEqual(painted, '#eab308');
+  assert.notEqual(painted, '#000000');
+});

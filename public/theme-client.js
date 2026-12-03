@@ -95,6 +95,9 @@
     cachePack(pack);
     ensureFont(pack.fonts && pack.fonts.stylesheet);
     startRain();
+    try { document.dispatchEvent(new CustomEvent('oc-theme-applied', { detail: { id: pack.id || '' } })); } catch (e) {}
+    if (typeof window.ocRecolorAgents === 'function') window.ocRecolorAgents();
+    else if (window.OCContrast && typeof window.OCContrast.recolorAgents === 'function') window.OCContrast.recolorAgents();
   };
 
   function ensureFont(href) {
