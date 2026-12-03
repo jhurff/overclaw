@@ -1,0 +1,165 @@
+/* Live Swarm Feed panel and roster status. Colors come from the active theme pack. */
+
+:root {
+  --lf-orange: #ff9a3c;
+  --lf-badge-bg: rgba(0, 0, 0, 0.62);
+  --lf-badge-fg: var(--lf-orange);
+  --lf-badge-border: rgba(255, 154, 60, 0.35);
+  --lf-write: var(--lf-orange);
+  --lf-checkin: var(--oc-success-text, var(--oc-text-muted));
+  --lf-muted: var(--oc-text-muted);
+}
+/* Matrix keeps its phosphor accent; tasks stay orange so they stand out. */
+html[data-theme="matrix"] {
+  --lf-badge-bg: rgba(0, 0, 0, 0.78);
+  --lf-badge-fg: var(--oc-accent);
+  --lf-badge-border: rgba(0, 255, 65, 0.3);
+  --lf-write: var(--oc-accent);
+}
+
+.lf-panel {
+  background: var(--oc-bg-card);
+  border: 1px solid var(--oc-border);
+  border-radius: var(--oc-radius, 8px);
+  padding: 0.7rem 0.8rem 0.55rem;
+  min-width: 0;
+  flex-shrink: 0;
+  margin-bottom: 0.4rem;
+}
+.lf-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 0.8rem; }
+.lf-title { font-size: 0.95rem; font-weight: 700; margin: 0; color: var(--oc-text); }
+.lf-live {
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  font-size: 0.68rem; font-weight: 800; letter-spacing: 0.1em;
+  color: var(--oc-success-text, var(--oc-text));
+}
+.lf-pulse {
+  width: 8px; height: 8px; border-radius: 50%; background: var(--oc-success, #2ecc71);
+  box-shadow: 0 0 0 0 var(--oc-success, #2ecc71);
+  animation: lf-pulse 1.8s infinite;
+}
+@keyframes lf-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(120, 220, 140, 0.55); }
+  70% { box-shadow: 0 0 0 7px rgba(120, 220, 140, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(120, 220, 140, 0); }
+}
+.lf-live.is-stale { color: var(--lf-muted); }
+.lf-live.is-stale .lf-pulse { background: var(--oc-warning, #d9a400); animation: none; box-shadow: none; }
+.lf-updated { font-size: 0.68rem; color: var(--oc-text-faint); }
+.lf-fulllink {
+  margin-left: auto; font-size: 0.72rem; color: var(--oc-text-muted); text-decoration: none; white-space: nowrap;
+}
+.lf-fulllink:hover { color: var(--oc-text); }
+
+.lf-counters {
+  display: flex; align-items: stretch; flex-wrap: wrap; gap: 0.45rem;
+  margin: 0.6rem 0 0.5rem;
+}
+.lf-counter {
+  display: flex; flex-direction: column; gap: 0.05rem;
+  padding: 0.3rem 0.65rem; min-width: 5.2rem;
+  border: 1px solid var(--oc-border); border-radius: 6px; background: var(--oc-bg-sunken, transparent);
+}
+.lf-counter b { font-family: var(--oc-font-mono, monospace); font-size: 1.15rem; line-height: 1.1; color: var(--oc-text-heading, var(--oc-text)); }
+.lf-counter span { font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--oc-text-faint); }
+.lf-spark { display: flex; flex-direction: column; justify-content: center; gap: 0.1rem; flex: 1 1 8rem; min-width: 6rem; max-width: 16rem; }
+.lf-spark svg { width: 100%; height: 26px; display: block; }
+.lf-spark span { font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--oc-text-faint); }
+.lf-spark rect { fill: var(--lf-badge-fg); opacity: 0.85; }
+.lf-spark rect.is-zero { fill: var(--oc-border); opacity: 1; }
+
+.lf-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.5rem; }
+.lf-chip {
+  appearance: none; cursor: pointer;
+  font: inherit; font-size: 0.7rem; font-weight: 600; line-height: 1;
+  padding: 0.35rem 0.65rem; min-height: 28px; border-radius: 999px;
+  border: 1px solid var(--oc-border); background: transparent; color: var(--oc-text-muted);
+}
+.lf-chip:hover { border-color: var(--oc-border-strong); color: var(--oc-text); }
+.lf-chip[aria-pressed="true"] {
+  background: var(--lf-badge-bg); color: var(--lf-badge-fg); border-color: var(--lf-badge-border);
+}
+.lf-chip small { font-family: var(--oc-font-mono, monospace); opacity: 0.75; margin-left: 0.3rem; font-size: 0.65rem; }
+
+.lf-list {
+  list-style: none; margin: 0; padding: 0;
+  max-height: min(55vh, 30rem); overflow-y: auto; overflow-x: hidden;
+  border-top: 1px solid var(--oc-border);
+  overscroll-behavior: contain;
+}
+.lf-item {
+  padding: 0.45rem 0.1rem; border-bottom: 1px solid var(--oc-border);
+  min-width: 0; overflow: hidden;
+}
+.lf-item.lf-new { animation: lf-in 0.45s ease-out both; }
+@keyframes lf-in {
+  from { opacity: 0; transform: translateY(-12px); max-height: 0; padding-top: 0; padding-bottom: 0; }
+  to { opacity: 1; transform: translateY(0); max-height: 6rem; }
+}
+.lf-r1 { display: flex; align-items: center; gap: 0.4rem; min-width: 0; font-size: 0.78rem; }
+.lf-time { flex: 0 0 auto; min-width: 3.9rem; color: var(--oc-text-faint); font-size: 0.7rem; white-space: nowrap; }
+.lf-dot {
+  flex: 0 0 auto; width: 1.15rem; height: 1.15rem; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 0.62rem; font-weight: 800; text-transform: uppercase; line-height: 1;
+  color: var(--oc-text-on-accent, #000); background: var(--oc-series-1, var(--oc-accent));
+}
+.lf-agent { flex: 0 1 auto; min-width: 0; max-width: 9rem; font-weight: 700; text-transform: lowercase; color: var(--oc-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lf-verb {
+  flex: 0 0 auto; padding: 0.12rem 0.5rem; border-radius: 4px;
+  font-family: var(--oc-font-mono, monospace); font-size: 0.66rem; font-weight: 700; letter-spacing: 0.03em;
+  background: var(--lf-badge-bg); color: var(--lf-badge-fg); border: 1px solid var(--lf-badge-border);
+}
+.lf-verb-task { color: var(--lf-orange); border-color: rgba(255, 154, 60, 0.45); }
+.lf-verb-alert { color: var(--oc-danger-text, #ff8a8a); border-color: var(--oc-danger, #c0392b); }
+.lf-verb-check-in { color: var(--lf-checkin); border-color: var(--oc-border-strong, var(--oc-border)); }
+.lf-verb-read, .lf-verb-search, .lf-verb-list { color: var(--lf-muted); border-color: var(--oc-border); }
+.lf-target {
+  flex: 1 1 auto; min-width: 0; font-family: var(--oc-font-mono, monospace); font-size: 0.72rem;
+  text-transform: uppercase; letter-spacing: 0.02em; color: var(--oc-text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lf-target::before { content: "- "; color: var(--oc-text-faint); }
+.lf-metric { flex: 0 0 auto; margin-left: auto; font-family: var(--oc-font-mono, monospace); font-size: 0.66rem; color: var(--oc-text-faint); white-space: nowrap; }
+.lf-metric.is-err { color: var(--oc-danger-text, #ff8a8a); font-weight: 700; }
+.lf-r2 {
+  margin: 0.2rem 0 0 0; padding-left: 0; font-size: 0.74rem; color: var(--oc-text-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lf-empty { padding: 1.1rem 0.4rem; font-size: 0.8rem; color: var(--oc-text-faint); text-align: center; }
+
+/* Roster status */
+.agent-card.is-working { border-color: var(--lf-badge-border); }
+.lf-state {
+  display: inline-block; padding: 1px 7px; border-radius: 9999px; font-size: 0.64rem; font-weight: 700;
+  letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; margin-left: auto;
+}
+.lf-state.is-working { background: var(--lf-badge-bg); color: var(--lf-badge-fg); border: 1px solid var(--lf-badge-border); }
+.lf-state.is-idle { background: var(--oc-bg-hover); color: var(--oc-text-muted); border: 1px solid transparent; }
+.ac-live {
+  font-size: 0.72rem; line-height: 1.35; color: var(--oc-text-muted);
+  overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+.ac-live .lf-live-verb {
+  font-family: var(--oc-font-mono, monospace); font-size: 0.64rem; font-weight: 700; padding: 0 0.35rem; border-radius: 3px;
+  background: var(--lf-badge-bg); color: var(--lf-badge-fg); border: 1px solid var(--lf-badge-border); margin-right: 0.3rem;
+}
+.ac-live .lf-live-task { color: var(--oc-text); font-weight: 600; }
+.ac-live .lf-live-when { color: var(--oc-text-faint); }
+
+@media (max-width: 767px) {
+  .lf-panel { padding: 0.6rem 0.6rem 0.4rem; }
+  .lf-counter { flex: 1 1 28%; min-width: 0; }
+  .lf-spark { flex: 1 1 100%; max-width: none; }
+  .lf-list { max-height: 60vh; }
+  .lf-chip { min-height: 36px; padding: 0.45rem 0.75rem; font-size: 0.78rem; }
+  .lf-time { min-width: 3.4rem; }
+  .lf-agent { max-width: 5.5rem; }
+  .lf-r1 { flex-wrap: wrap; row-gap: 0.15rem; }
+  .lf-target { flex-basis: 35%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lf-pulse { animation: none; }
+  .lf-item.lf-new { animation: none; }
+}
