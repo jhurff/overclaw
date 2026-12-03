@@ -13,7 +13,7 @@ themes/<id>/theme.json
 themes/<id>/extra.css    optional
 ```
 
-Built-in packs are Matrix, USA, Neutral, Desert Camo, and Galactic. They cannot be deleted. Matrix stays the default. Desert Camo and Galactic are free selectable packs (CSS only, no external fonts or images).
+Built-in packs are Matrix, USA, Neutral, Desert Camo, Galactic, Steam Railway, and Highland. They cannot be deleted. Matrix stays the default. Desert Camo, Galactic, Steam Railway, and Highland are free selectable packs (CSS only, no external fonts or images).
 
 Imported packs are stored on the server, outside git, so a deploy (`git reset --hard`) keeps them:
 
@@ -95,6 +95,10 @@ Charts: `--oc-heat-0` through `--oc-heat-4`, `--oc-series-1` through `--oc-serie
 - **Matrix** (default): black field, phosphor green (`#00ff41` family) monospace text, terminal panels, subtle glow, optional digital rain.
 - **USA**: warm paper background, navy header, red accent, a stripe along the header, and a light star field in the sidebar.
 - **Neutral**: plain light dashboard with no rain and no glow.
+- **Desert Camo**: tan and olive field, stencil headings, original generic camo grain. Free, selectable, not the default.
+- **Galactic**: deep space black, CSS starfield, neon cyan and amber accents. Free, selectable, not the default.
+- **Steam Railway**: deep greens, warm browns, brass or copper accents, track-rail header lines, station-signage headings. Free, selectable, not the default.
+- **Highland**: muted greens and greys, an original geometric field pattern, blade accent dividers, weathered parchment text. Free, selectable, not the default.
 
 ## Sample
 
