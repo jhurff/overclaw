@@ -151,7 +151,9 @@
       if (ev.target.closest('a')) return;
       var li = ev.target.closest('li[data-href]');
       if (!li) return;
-      var href = li.getAttribute('data-href');
+      var doc = li.getAttribute('data-doc');
+      if (!doc) return;
+      var href = '/brain?path=' + encodeURIComponent(doc);
       if (ev.metaKey || ev.ctrlKey) window.open(href, '_blank'); else location.href = href;
     });
     panel.appendChild(els.list);
@@ -174,7 +176,7 @@
     li.dataset.ts = String(e.ts);
 
     var href = docHref(e);
-    if (href) { li.dataset.href = href; li.className += ' lf-has-doc'; li.title = 'Open ' + e.detail; }
+    if (href) { li.dataset.href = href; li.dataset.doc = e.detail; li.className += ' lf-has-doc'; li.title = 'Open ' + e.detail; }
 
     var r1 = el('div', 'lf-r1');
     var time = el('span', 'lf-time', replay.on ? clock(e.ts) : relTime(e.ts));

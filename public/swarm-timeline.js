@@ -77,7 +77,10 @@
     if (window.OCFeed && window.OCFeed.docHref) return window.OCFeed.docHref(e);
     return e && e.detail && /\.md$/i.test(e.detail) ? '/brain?path=' + encodeURIComponent(e.detail) : '';
   }
-  function go(href, ev) { if (ev && (ev.metaKey || ev.ctrlKey)) window.open(href, '_blank'); else location.href = href; }
+  function openDoc(doc, ev) {
+    var href = '/brain?path=' + encodeURIComponent(doc);
+    if (ev && (ev.metaKey || ev.ctrlKey)) window.open(href, '_blank'); else location.href = href;
+  }
 
   /* ── DOM ─────────────────────────────────────────────────── */
   function build() {
@@ -488,7 +491,7 @@
     list.addEventListener('click', function (ev) {
       if (ev.target.closest('a')) return;
       var li = ev.target.closest('li[data-href]');
-      if (li) go(li.getAttribute('data-href'), ev);
+      if (li && li.getAttribute('data-doc')) openDoc(li.getAttribute('data-doc'), ev);
     });
     detail.appendChild(list);
     var mySel = st.sel;
@@ -503,7 +506,7 @@
   function detailRow(e) {
     var li = el('li');
     var href = docHref(e);
-    if (href) { li.dataset.href = href; li.title = 'Open ' + e.detail; }
+    if (href) { li.dataset.href = href; li.dataset.doc = e.detail; li.title = 'Open ' + e.detail; }
     li.appendChild(el('span', 'tl-dt', stamp(e.ts)));
     var who = el('a', 'tl-dagent', e.agent);
     who.href = agentHref(e.agent);

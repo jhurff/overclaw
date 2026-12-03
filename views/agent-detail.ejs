@@ -106,7 +106,7 @@
           <% if (!agent.events.length) { %><p class="ad-empty">No Brain activity in the last 24 hours.</p><% } %>
           <ul class="lf-list ad-events">
             <% agent.events.forEach(function (e) { const href = e.detail && /\.md$/i.test(e.detail) ? '/brain?path=' + encodeURIComponent(e.detail) : ''; %>
-              <li class="lf-item<%= href ? ' lf-has-doc' : '' %>" data-href="<%= href %>" title="<%= e.detail || '' %>">
+              <li class="lf-item<%= href ? ' lf-has-doc' : '' %>" data-href="<%= href %>" data-doc="<%= href ? e.detail : '' %>" title="<%= e.detail || '' %>">
                 <div class="lf-r1">
                   <span class="lf-time" data-ts="<%= e.ts %>"></span>
                   <span class="lf-verb lf-verb-<%= e.verb %>"><%= e.verb %></span>
@@ -140,8 +140,9 @@
     document.addEventListener('click', function (ev) {
       if (ev.target.closest('a')) return;
       var li = ev.target.closest('li[data-href]');
-      var href = li && li.getAttribute('data-href');
-      if (!href) return;
+      var doc = li && li.getAttribute('data-doc');
+      if (!doc) return;
+      var href = '/brain?path=' + encodeURIComponent(doc);
       if (ev.metaKey || ev.ctrlKey) window.open(href, '_blank'); else location.href = href;
     });
   })();

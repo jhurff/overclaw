@@ -261,7 +261,7 @@
 
         const docHref = e.detail && /\.md$/i.test(e.detail) ? '/brain?path=' + encodeURIComponent(e.detail) : '';
         const rowCls = [isNew ? 'new-row' : '', docHref ? 'ev-has-doc' : ''].filter(Boolean).join(' ');
-        return `<tr${rowCls ? ' class="' + rowCls + '"' : ''}${docHref ? ' data-href="' + esc(docHref) + '" title="Open ' + esc(e.detail) + '"' : ''}>
+        return `<tr${rowCls ? ' class="' + rowCls + '"' : ''}${docHref ? ' data-href="' + esc(docHref) + '" data-doc="' + esc(e.detail) + '" title="Open ' + esc(e.detail) + '"' : ''}>
           <td class="ev-time">${fmtTime(e.ts)}</td>
           <td><span class="${pillCls}">${label}</span></td>
           <td>
@@ -339,7 +339,9 @@
       if (ev.target.closest('a')) return;
       const tr = ev.target.closest('tr[data-href]');
       if (!tr) return;
-      const href = tr.getAttribute('data-href');
+      const doc = tr.getAttribute('data-doc');
+      if (!doc) return;
+      const href = '/brain?path=' + encodeURIComponent(doc);
       if (ev.metaKey || ev.ctrlKey) window.open(href, '_blank'); else location.href = href;
     });
 </script>
