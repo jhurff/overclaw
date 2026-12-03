@@ -2,16 +2,18 @@
 
 :root {
   --lf-orange: #ff9a3c;
-  --lf-badge-bg: rgba(0, 0, 0, 0.62);
+  /* Solid dark chips: the same contrast on light and dark packs (translucent black went gray on light themes). */
+  --lf-badge-bg: #14161b;
   --lf-badge-fg: var(--lf-orange);
   --lf-badge-border: rgba(255, 154, 60, 0.35);
   --lf-write: var(--lf-orange);
-  --lf-checkin: var(--oc-success-text, var(--oc-text-muted));
-  --lf-muted: var(--oc-text-muted);
+  --lf-checkin: #7ee0a1;
+  --lf-muted: #c9cfd9;
+  --lf-alert: #ff9d9d;
 }
 /* Matrix keeps its phosphor accent; tasks stay orange so they stand out. */
 html[data-theme="matrix"] {
-  --lf-badge-bg: rgba(0, 0, 0, 0.78);
+  --lf-badge-bg: #000;
   --lf-badge-fg: var(--oc-accent);
   --lf-badge-border: rgba(0, 255, 65, 0.3);
   --lf-write: var(--oc-accent);
@@ -111,7 +113,7 @@ html[data-theme="matrix"] {
   background: var(--lf-badge-bg); color: var(--lf-badge-fg); border: 1px solid var(--lf-badge-border);
 }
 .lf-verb-task { color: var(--lf-orange); border-color: rgba(255, 154, 60, 0.45); }
-.lf-verb-alert { color: var(--oc-danger-text, #ff8a8a); border-color: var(--oc-danger, #c0392b); }
+.lf-verb-alert { color: var(--lf-alert); border-color: var(--oc-danger, #c0392b); }
 .lf-verb-check-in { color: var(--lf-checkin); border-color: var(--oc-border-strong, var(--oc-border)); }
 .lf-verb-read, .lf-verb-search, .lf-verb-list { color: var(--lf-muted); border-color: var(--oc-border); }
 .lf-target {
