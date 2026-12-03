@@ -612,3 +612,88 @@ test('every built-in theme pack meets WCAG AA on text and badge token pairs', ()
 
   assert.equal(failures.length, 0, failList(failures));
 });
+
+// ---------------------------------------------------------------------------
+// Swarm Reactor payload modal and the always-dark reactor panel.
+// ---------------------------------------------------------------------------
+const REACTOR_CSS = fs.readFileSync(path.join(__dirname, '..', 'public', 'swarm-reactor.css'), 'utf8');
+const FEED_CSS = fs.readFileSync(path.join(__dirname, '..', 'public', 'swarm-feed.css'), 'utf8');
+
+test('payload modal text and surface tokens meet WCAG AA in every built-in pack', () => {
+  const { store } = tempStore();
+  const failures = [];
+  const text = ['--oc-text', '--oc-text-heading', '--oc-text-muted', '--oc-text-link', '--oc-accent-text'];
+  // Surfaces the modal paints: card (panel), sunken (badge), code (preview), elevated (close and secondary buttons).
+  const surfaces = ['--oc-bg-card', '--oc-bg-sunken', '--oc-bg-code', '--oc-bg-elevated'];
+  for (const pack of store.list().filter(p => p.builtin)) {
+    const tok = pack.tokens;
+    for (const fg of text) {
+      for (const bg of surfaces) {
+        const r = contrast(tok[fg], tok[bg]);
+        if (r == null || r + 1e-9 < AA_TEXT) failures.push(`${pack.id}: modal ${fg} on ${bg} is ${r == null ? 'n/a' : r.toFixed(2)}:1`);
+      }
+    }
+    // Primary button label on the fill. The hover state only underlines, so no second fill is needed.
+    {
+      const r = contrast(tok['--oc-text-on-accent'], tok['--oc-accent']);
+      if (r == null || r + 1e-9 < AA_TEXT) failures.push(`${pack.id}: modal --oc-text-on-accent on --oc-accent is ${r == null ? 'n/a' : r.toFixed(2)}:1`);
+    }
+    // Focus ring is --oc-accent-text on the card, which is a UI component: 3:1.
+    const ring = contrast(tok['--oc-accent-text'], tok['--oc-bg-card']);
+    if (ring == null || ring + 1e-9 < AA_UI) failures.push(`${pack.id}: focus ring ${ring}`);
+  }
+  assert.equal(failures.length, 0, failList(failures));
+});
+
+test('payload modal CSS only uses theme tokens for color', () => {
+  const rules = REACTOR_CSS.split('}').filter(r => /(^|\s)\.pl-[a-z-]+[^{]*\{/.test(r) || /html\.pl-open/.test(r));
+  assert.ok(rules.length > 10, 'expected the modal rules');
+  const allowed = new Set([
+    '--oc-bg-card', '--oc-bg-sunken', '--oc-bg-code', '--oc-bg-elevated', '--oc-text', '--oc-text-heading', '--oc-text-muted',
+    '--oc-text-link', '--oc-accent-text', '--oc-accent', '--oc-text-on-accent', '--oc-border', '--oc-border-strong',
+    '--oc-overlay', '--oc-shadow-lg', '--oc-font-sans', '--oc-font-mono',
+  ]);
+  const bad = [];
+  for (const rule of rules) {
+    const body = rule.slice(rule.indexOf('{') + 1);
+    for (const m of body.matchAll(/var\((--[a-z0-9-]+)/g)) if (!allowed.has(m[1])) bad.push(m[1]);
+    for (const decl of body.split(';')) {
+      const prop = decl.split(':')[0].trim();
+      if (/^(color|background(-color)?)$/.test(prop) && !/var\(--oc-/.test(decl)) bad.push(decl.trim());
+      if (/^border(-color)?$/.test(prop) && /#[0-9a-f]{3,8}\b|rgba?\(/i.test(decl.split(':').slice(1).join(':')) && !/var\(--oc-/.test(decl)) bad.push(decl.trim());
+    }
+  }
+  assert.deepEqual([...new Set(bad)], []);
+});
+
+test('the reactor panel keeps AA text on its fixed dark palette in every theme', () => {
+  // The brightest point of the panel gradient (rgb 20,14,8) is the worst case for light text.
+  const panelHex = '#140e08';
+  const panel = parseColor(panelHex);
+  assert.ok(panel);
+  const text = [['#f2efe8', 'main text'], ['#ff9a3c', 'accent']];
+  for (const [c, label] of text) {
+    const r = contrast(c, panelHex);
+    assert.ok(r >= AA_TEXT, `${label} ${c} on the panel is ${r.toFixed(2)}:1`);
+  }
+  // Dimmed copy: the lowest alpha the reactor CSS uses on body text over the panel.
+  const alphas = [...REACTOR_CSS.matchAll(/color:\s*rgba\(242,\s*239,\s*232,\s*([0-9.]+)\)/g)].map(m => Number(m[1]));
+  assert.ok(alphas.length > 0);
+  for (const a of alphas) {
+    const painted = composite({ ...parseColor('#f2efe8'), a }, panel);
+    const r = contrast(painted, panel);
+    assert.ok(r >= AA_TEXT, `rgba(242,239,232,${a}) on the panel is ${r.toFixed(2)}:1`);
+  }
+});
+
+test('feed badge chips are solid dark chips so they read on light and dark packs', () => {
+  assert.match(FEED_CSS, /--lf-badge-bg:\s*#[0-9a-f]{6}\s*;/i);
+  const chip = parseColor(FEED_CSS.match(/--lf-badge-bg:\s*(#[0-9a-f]{6})/i)[1]);
+  for (const name of ['--lf-orange', '--lf-checkin', '--lf-muted', '--lf-alert']) {
+    const hex = FEED_CSS.match(new RegExp(name + ':\\s*(#[0-9a-f]{6})', 'i'));
+    assert.ok(hex, name);
+    const r = contrast(hex[1], FEED_CSS.match(/--lf-badge-bg:\s*(#[0-9a-f]{6})/i)[1]);
+    assert.ok(r >= AA_TEXT, `${name} on the chip is ${r.toFixed(2)}:1`);
+  }
+  assert.ok(chip);
+});

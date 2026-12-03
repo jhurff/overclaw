@@ -27,7 +27,10 @@
     .ad-counts { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
     .ad-count { font-size:.75rem; border:1px solid var(--oc-border); border-radius:6px; padding:3px 8px; color:var(--oc-text-muted); }
     .ad-count b { color:var(--oc-text); }
-    .ad-empty { color:var(--oc-text-faint); font-size:.82rem; }
+    .ad-empty { color:var(--oc-text-muted); font-size:.82rem; margin:.25rem 0; }
+    .ad-empty-title { color:var(--oc-text); font-weight:700; font-size:.9rem; margin:0 0 .25rem; }
+    .ad-emptybox { border:1px dashed var(--oc-border-strong, var(--oc-border)); border-radius:8px; padding:12px 14px; }
+    .ad-note { color:var(--oc-text-muted); font-size:.8rem; margin:0 0 8px; }
     .ad-more { font-size:.8rem; color:var(--oc-accent-text); text-decoration:none; }
   </style>
 </head>
@@ -57,14 +60,14 @@
                     <a href="/brain?path=<%= encodeURIComponent(agent.lastWork.detail) %>"><%= agent.lastWork.summary %></a>
                   <% } else { %><%= agent.lastWork.summary %><% } %>
                   <span class="ad-sub" data-ts="<%= agent.lastWork.ts %>"></span>
-                <% } else { %><span class="ad-empty">None in the last 24 hours</span><% } %>
+                <% } else { %><span class="ad-empty">None in the <%= agent.windowLabel %></span><% } %>
               </dd>
               <dt>Last check-in</dt>
               <dd>
                 <% if (agent.lastCheckin) { %>
                   <a href="/brain?path=<%= encodeURIComponent(agent.lastCheckin.detail || '') %>"><%= agent.lastCheckin.target %></a>
                   <span class="ad-sub" data-ts="<%= agent.lastCheckin.ts %>"></span>
-                <% } else { %><span class="ad-empty">None in the last 24 hours</span><% } %>
+                <% } else { %><span class="ad-empty">None in the <%= agent.windowLabel %></span><% } %>
               </dd>
             </dl>
           </section>
@@ -96,14 +99,29 @@
         </div>
 
         <section class="ad-card">
-          <h2 class="ad-h">Brain activity, last 24 hours</h2>
+          <h2 class="ad-h">Brain activity, <%= agent.windowLabel %></h2>
           <div class="ad-counts">
             <% Object.keys(agent.counts).forEach(function (k) { %>
               <span class="ad-count"><b><%= agent.counts[k] %></b> <%= k.replace('brain_', '').replace('_update', '').replace('heartbeat', 'check-in') %></span>
             <% }); %>
             <a class="ad-more" href="/activity?agent=<%= encodeURIComponent(agent.key) %>">Full activity log &rarr;</a>
           </div>
-          <% if (!agent.events.length) { %><p class="ad-empty">No Brain activity in the last 24 hours.</p><% } %>
+          <% if (agent.widened) { %><p class="ad-note">Nothing in the last 24 hours, so this shows the last 7 days.</p><% } %>
+          <% if (!agent.events.length) { %>
+            <div class="ad-emptybox" id="ad-empty-activity">
+              <p class="ad-empty-title">No Brain activity in the last 7 days</p>
+              <p class="ad-empty">
+                <% if (agent.lastSeen) { %>
+                  Last seen <span data-ts="<%= agent.lastSeen.ts %>"></span>: <%= agent.lastSeen.op %><% if (agent.lastSeen.path) { %> <a href="/brain?path=<%= encodeURIComponent(agent.lastSeen.path) %>"><%= agent.lastSeen.path %></a><% } %>.
+                <% } else if (agent.inRegistry) { %>
+                  This agent is in the registry but has not made a Brain call yet.
+                <% } else { %>
+                  No agent named &ldquo;<%= agent.name %>&rdquo; is in the registry, and no Brain calls were recorded under that name.
+                <% } %>
+              </p>
+              <p class="ad-empty"><a href="/agents">All agents</a> &middot; <a href="/swarm">Swarm overview</a> &middot; <a href="/activity?agent=<%= encodeURIComponent(agent.key) %>">Full activity log</a></p>
+            </div>
+          <% } %>
           <ul class="lf-list ad-events">
             <% agent.events.forEach(function (e) { const href = e.detail && /\.md$/i.test(e.detail) ? '/brain?path=' + encodeURIComponent(e.detail) : ''; %>
               <li class="lf-item<%= href ? ' lf-has-doc' : '' %>" data-href="<%= href %>" data-doc="<%= href ? e.detail : '' %>" title="<%= e.detail || '' %>">
