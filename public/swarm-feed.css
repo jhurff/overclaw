@@ -166,9 +166,9 @@ html[data-theme="matrix"] {
 
 /* Links: agent names open the agent page, rows open the document. */
 a.lf-agent { text-decoration: none; }
-a.lf-agent:hover, a.lf-agent:focus-visible { color: var(--oc-accent); text-decoration: underline; }
+a.lf-agent:hover, a.lf-agent:focus-visible { color: var(--oc-accent-text); text-decoration: underline; }
 a.lf-doc-link { text-decoration: none; }
-a.lf-doc-link:hover, a.lf-doc-link:focus-visible { color: var(--oc-accent); text-decoration: underline; }
+a.lf-doc-link:hover, a.lf-doc-link:focus-visible { color: var(--oc-accent-text); text-decoration: underline; }
 .lf-item.lf-has-doc { cursor: pointer; }
 .lf-item.lf-has-doc:hover { background: var(--oc-bg-hover, rgba(255, 255, 255, 0.04)); }
 .lf-live.is-replay { color: var(--lf-orange); border-color: rgba(255, 154, 60, 0.5); }
