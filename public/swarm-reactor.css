@@ -1,0 +1,67 @@
+/* Swarm Reactor hero (public/swarm-reactor.js) */
+.rx-panel {
+  --rx-accent: #ff9a3c;
+  --rx-accent-soft: rgba(255, 154, 60, 0.35);
+  position: relative;
+  overflow: hidden;
+  margin: 0 0 18px;
+  border: 1px solid var(--rx-accent-soft);
+  border-radius: 14px;
+  background: radial-gradient(ellipse at center, rgba(20, 14, 8, 0.92) 0%, rgba(4, 4, 6, 0.98) 70%);
+  min-height: 300px;
+  font-family: var(--oc-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  color: #f2efe8;
+  isolation: isolate;
+}
+html[data-theme="matrix"] .rx-panel {
+  --rx-accent: var(--oc-accent);
+  --rx-accent-soft: var(--oc-border-strong, rgba(0, 255, 102, 0.35));
+  background: radial-gradient(ellipse at center, rgba(0, 22, 8, 0.92) 0%, rgba(0, 0, 0, 0.98) 70%);
+  color: var(--oc-text);
+}
+.rx-canvas { position: absolute; inset: 0; display: block; }
+.rx-probe { position: absolute; width: 0; height: 0; overflow: hidden; visibility: hidden; }
+.rx-hud { position: absolute; z-index: 2; pointer-events: none; text-shadow: 0 0 10px rgba(0, 0, 0, 0.9); }
+.rx-tl { top: 14px; left: 16px; }
+.rx-tr { top: 14px; right: 16px; display: grid; grid-template-columns: auto auto; gap: 8px 18px; text-align: right; }
+.rx-title { display: flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: .18em; color: var(--rx-accent); font-weight: 700; }
+.rx-state { font-size: 10px; letter-spacing: .12em; padding: 2px 6px; border: 1px solid var(--rx-accent-soft); border-radius: 4px; color: var(--rx-accent); background: rgba(0, 0, 0, 0.55); }
+.rx-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--rx-accent); box-shadow: 0 0 10px var(--rx-accent); animation: rx-blink 1.4s ease-in-out infinite; }
+.rx-count { margin-top: 10px; font-size: 44px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: .02em; color: #fff; text-shadow: 0 0 18px var(--rx-accent-soft), 0 0 2px rgba(0,0,0,.9); }
+html[data-theme="matrix"] .rx-count { color: var(--oc-text); }
+.rx-count-label { margin-top: 6px; font-size: 10px; letter-spacing: .2em; color: rgba(242, 239, 232, 0.6); }
+html[data-theme="matrix"] .rx-count-label { color: var(--oc-text-muted); }
+.rx-metric b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; color: var(--rx-accent); font-weight: 700; }
+.rx-metric span { display: block; font-size: 9px; letter-spacing: .16em; opacity: .6; }
+.rx-ticker {
+  left: 50%; bottom: 12px; transform: translateX(-50%);
+  max-width: calc(100% - 24px); box-sizing: border-box;
+  display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden;
+  padding: 6px 12px; border: 1px solid var(--rx-accent-soft); border-radius: 8px;
+  background: rgba(0, 0, 0, 0.66); font-size: 12px;
+}
+.rx-tk-label { color: var(--rx-accent); letter-spacing: .16em; font-size: 10px; font-weight: 700; }
+.rx-tk-label::before { content: "\25B8  "; }
+.rx-tk-agent { font-weight: 700; text-transform: lowercase; }
+.rx-tk-verb { border: 1px solid var(--rx-accent-soft); border-radius: 4px; padding: 1px 6px; font-size: 11px; background: rgba(0, 0, 0, 0.6); }
+.rx-tk-target { text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; opacity: .9; }
+.rx-tk-target:not(:empty)::before { content: "- "; opacity: .6; }
+.rx-tk-flash { animation: rx-flash .6s ease-out; }
+@keyframes rx-blink { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes rx-flash { from { box-shadow: 0 0 22px var(--rx-accent-soft); } to { box-shadow: none; } }
+
+@media (max-width: 639px) {
+  .rx-panel { border-radius: 12px; margin-bottom: 14px; }
+  .rx-tl { top: 10px; left: 12px; }
+  .rx-count { font-size: 30px; margin-top: 6px; }
+  .rx-count-label { font-size: 9px; letter-spacing: .14em; }
+  .rx-tr { top: 10px; right: 12px; grid-template-columns: auto; gap: 4px; }
+  .rx-metric b { font-size: 13px; }
+  .rx-metric span { font-size: 8px; letter-spacing: .1em; }
+  .rx-tr .rx-metric:nth-child(n+3) { display: none; }
+  .rx-ticker { font-size: 11px; bottom: 8px; padding: 5px 8px; gap: 6px; }
+  .rx-tk-label { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rx-dot, .rx-tk-flash { animation: none; }
+}

@@ -326,6 +326,7 @@
     .ac-sparkline svg { overflow:visible; }
   </style>
   <link rel="stylesheet" href="/swarm-feed.css?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>">
+  <link rel="stylesheet" href="/swarm-reactor.css?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>">
 </head>
 <body>
   <%- include('partials/app-header') %>
@@ -354,6 +355,9 @@
         <span><span class="ab-count" id="ab-count">0</span> active<span id="ab-pending-text" style="color:var(--oc-danger-text);font-weight:600"></span>  -  see Needs Attention below</span>
         <a href="#alerts-section">jump ↓</a>
       </div>
+
+      <!-- Swarm Reactor hero (public/swarm-reactor.js), driven by the live feed -->
+      <div id="rx-root"></div>
 
       <!-- Live Swarm Feed (public/swarm-feed.js) -->
       <div id="lf-root"></div>
@@ -860,6 +864,7 @@
           '\u00b7 brain updated ' + new Date(d.last_updated).toLocaleTimeString();
     }).catch(()=>{});
   </script>
+  <script src="/swarm-reactor.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
   <script src="/swarm-feed.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
 <%- include('partials/chrome-end') %>
 </body>

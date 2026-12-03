@@ -530,7 +530,7 @@ async function doRestore() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path: docPath, version: selectedVersion })
   });
-  if (r.status === 401) { location.href = '/brain/login'; return; }
+  if (r.status === 401) { location.href = '/login'; return; }
   const data = await r.json();
   if (data.ok) {
     location.href = '/brain?path=' + enc(docPath);
@@ -543,7 +543,7 @@ async function doRestore() {
 // ── Helpers ────────────────────────────────────────────────────────────────
 async function apiFetch(url) {
   const r = await fetch(url);
-  if (r.status === 401) { location.href = '/brain/login?next=' + encodeURIComponent(location.href); return null; }
+  if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.href); return null; }
   if (!r.ok) { console.error('API error', r.status, url); return null; }
   return r.json().catch(() => null);
 }

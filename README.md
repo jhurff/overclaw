@@ -56,7 +56,7 @@ When `MCP_API_KEY` is set (environment or `config/overclaw.json`):
 
 - **Agents** send `Authorization: Bearer <key>` or `X-Api-Key: <key>`.
 - **Agents** also send `X-Agent-Name: <shortname>` on every REST call so reads and writes are attributed in activity logs. MCP tool calls should pass `_agentName` in the tool arguments.
-- **Browser users** sign in at `/brain/login`. A session cookie (`brain_session`) is issued by `POST /auth/login`.
+- **Browser users** sign in at `/login` (see [Dashboard login](#dashboard-login)). A session cookie (`brain_session`) is issued by `POST /auth/login`.
 
 If no API key is configured, these routes are open. Bind carefully (see [Network access](#network-access) below). Never put a real key in a repo, chat, or screenshot.
 
@@ -100,18 +100,45 @@ curl -sS -X PUT \
   "http://127.0.0.1:8355/api/brain/doc?path=05%20-%20Research%2Fexample.md"
 ```
 
+### Dashboard login
+
+Every page and dashboard API needs a signed-in session. It fails closed: until a login exists, all of them stay locked and `/login` explains how to set one.
+
+Set or change a login on the OverClaw host, from the OverClaw folder:
+
+```bash
+npm run set-password -- <username>            # prompts twice, input hidden
+npm run set-password -- --delete <username>   # remove a login
+```
+
+Only a bcrypt hash is stored, in the `users` table of `data/brain.db` (gitignored; `BRAIN_DB_PATH` overrides). Changing a password signs that user out everywhere. No restart is needed. `OVERCLAW_ADMIN_USER` / `OVERCLAW_ADMIN_PASS` in the environment still seed a first admin if that user does not exist yet; prefer the CLI so no password sits in a file.
+
+Sessions: `brain_session` cookie, `HttpOnly`, `SameSite=Lax`, `Secure` when the request came over HTTPS (directly or through a loopback proxy such as Tailscale Serve that sends `X-Forwarded-Proto: https`), 30 days. Failed logins are rate limited (8 per 15 minutes per IP and per username). Sign out from the sidebar or `GET /logout`. After login you land on the page you asked for (same-site paths only).
+
+What needs what (see `lib/auth.js`):
+
+| Routes | Auth |
+|---|---|
+| All pages (`/swarm`, `/activity`, `/task-board`, `/config`, ...) and dashboard APIs (`/api/feed`, `/api/swarm/*`, `/api/vault/*`, `/api/overclaw-config`, ...) | Session, or the agent bearer key |
+| `/api/brain/*`, `/mcp`, `/mcp/*`, `/api/agent/*`, `/api/alerts/close-by-job` | Unchanged: bearer key (Brain routes also accept a session) |
+| `/login`, `/logout`, `/auth/login`, `/status`, `/healthz`, `/api/version`, `GET /api/themes/active`, `/manifest.webmanifest`, static files in `public/` | Public (no swarm data) |
+| `POST /api/gap/record`, `POST /api/vault/task`, `POST /api/vault/task-board/{assign,escalate,return-to-inbox}`, `GET /api/vault/notifications/:agent` | Still open for agents that call them without a key. Logged once an hour when used unauthenticated, so they can be moved behind the key later. |
+
+If `MCP_API_KEY` is not set, the MCP and agent REST routes stay open as before.
+
 ### Browser UI
 
 - `/brain` is the Brain browser and editor (login required when auth is configured).
 - `/brain/history?path=...` shows version history.
 - Legacy `/vault/doc?path=...` (and `/vault/edit`, `/vault/browse`, `/vault/graph`) redirect to `/brain`.
 - `/search?q=...` redirects to `/brain?q=...`.
-- `/swarm` (the home page) opens with a **Live Swarm Feed**: recent task updates, writes, check-ins and alerts, with counters for the last 15 minutes and hour, agents active now, and a small throughput chart. Raw reads and searches are hidden behind the Reads chip but still count toward activity. Agent cards show Working or Idle, the claimed task, or the last action. The panel polls every 5 seconds.
+- `/swarm` (the home page) opens with the **Swarm Reactor**, an animated canvas that takes in the live feed: each new event leaves its agent's node on the outer ring as a packet colored by type, flows into the core, flares it, and goes out as a processed pulse. Core intensity, spin and particle density follow ops per minute and how many agents are working. Working agents glow and carry an orbiting marker; idle ones are dim. The big counter is operations processed today. It pauses when the tab is hidden or scrolled away, caps particles on phones, and shows a still frame under `prefers-reduced-motion`.
+- Below it is the **Live Swarm Feed**: recent task updates, writes, check-ins and alerts, with counters for the last 15 minutes and hour, agents active now, and a small throughput chart. Raw reads and searches are hidden behind the Reads chip but still count toward activity. Agent cards show Working or Idle, the claimed task, or the last action. The panel polls every 5 seconds.
 - `/activity` is the full log. `/activity?agent=<name>&type=<type>` opens with those filters applied.
 
 ### Feed API
 
-`GET /api/feed?limit=200&since=<epoch ms>&agent=&type=` returns `{ total, events, serverTime, stats }`. Events are newest first and have `id`, `ts`, `type` (`brain_write`, `brain_read`, `brain_search`, `brain_list`, `task_update`, `heartbeat`, `alert`), `agent`, `verb`, `action`, `target`, `summary`, `detail`, `ok`, `version`. A write that is logged both as activity and as a document version appears once. `since` returns only events at or after that time. `stats` has `events15m`, `events60m`, `agentsActive`, a 30-minute `sparkline`, and each agent's last action. Like the pages, this route is not behind the Brain login, so keep the server on a private network (see Network access).
+`GET /api/feed?limit=200&since=<epoch ms>&agent=&type=` returns `{ total, events, serverTime, stats }`. Events are newest first and have `id`, `ts`, `type` (`brain_write`, `brain_read`, `brain_search`, `brain_list`, `task_update`, `heartbeat`, `alert`), `agent`, `verb`, `action`, `target`, `summary`, `detail`, `ok`, `version`. A write that is logged both as activity and as a document version appears once. `since` returns only events at or after that time. `stats` has `events15m`, `events60m`, `agentsActive`, a 30-minute `sparkline`, `opsToday` (Brain operations since local midnight), and each agent's last action. Requires a session or the bearer key.
 
 ### Network access
 

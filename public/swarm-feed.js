@@ -296,7 +296,13 @@
     }
     renderStats();
     refreshRoster();
+    emit('oc-feed', { events: incoming, stats: stats, initial: !!initial, serverTime: lastServerTime });
     return incoming.length;
+  }
+
+  /* Other widgets on the page (the reactor) listen for these. */
+  function emit(name, detail) {
+    try { window.dispatchEvent(new CustomEvent(name, { detail: detail })); } catch (e) { /* old browser */ }
   }
 
   function poll() {
@@ -361,6 +367,7 @@
       feedAgents[n] = cur;
     });
     var now = nowMs();
+    var roster = [];
 
     // Keep avatar dots in step with the roster colors once the roster has loaded.
     var dots = els.list ? els.list.querySelectorAll('.lf-item') : [];
@@ -386,6 +393,7 @@
         cand = { ts: b.last_ts, verb: b.last_op || 'activity', target: tail(b.last_path) || 'BRAIN' };
       }
 
+      roster.push({ key: key, name: (card.querySelector('.ac-name') || {}).textContent || key, working: working, color: agentColor(key) });
       card.classList.toggle('is-working', working);
       var state = card.querySelector('.lf-state');
       if (state) {
@@ -407,6 +415,7 @@
         line.appendChild(el('span', 'lf-live-when', 'No recent activity'));
       }
     }
+    emit('oc-roster', { agents: roster });
   }
 
   function init() {
@@ -421,7 +430,7 @@
     });
   }
 
-  window.OCFeed = { refreshRoster: refreshRoster, _debug: function () { return { events: events, stats: stats }; } };
+  window.OCFeed = { refreshRoster: refreshRoster, nowMs: nowMs, agentColor: agentColor, snapshot: function () { return { events: events.slice(0, 40), stats: stats }; }, _debug: function () { return { events: events, stats: stats }; } };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();

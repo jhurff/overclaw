@@ -237,8 +237,8 @@ test('app starts and /status responds', async () => {
       BIND_HOST: '127.0.0.1',
       BRAIN_DB_PATH: path.join(dir, 'brain.db'),
       VAULT_PATH: path.join(dir, 'vault'),
-      OVERCLAW_ADMIN_USER: '',
-      OVERCLAW_ADMIN_PASS: '',
+      OVERCLAW_ADMIN_USER: 'test-admin',
+      OVERCLAW_ADMIN_PASS: ADMIN_PASS,
       OPENCLAW_API_TOKEN: '',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -253,7 +253,12 @@ test('app starts and /status responds', async () => {
     const body = await res.json();
     assert.equal(res.status, 200);
     assert.equal(body.status, 'ok');
-    const page = await fetch('http://127.0.0.1:' + port + '/task-board');
+    const locked = await fetch('http://127.0.0.1:' + port + '/task-board', { redirect: 'manual', headers: { accept: 'text/html' } });
+    assert.equal(locked.status, 302);
+    assert.match(locked.headers.get('location') || '', /^\/login\?next=/);
+    const cookie = await loginCookie('http://127.0.0.1:' + port, 'test-admin', ADMIN_PASS);
+    const opts = { headers: { cookie } };
+    const page = await fetch('http://127.0.0.1:' + port + '/task-board', opts);
     const html = await page.text();
     assert.equal(page.status, 200);
     assert.match(html, /Project Tasks/);
@@ -263,7 +268,7 @@ test('app starts and /status responds', async () => {
     assert.doesNotMatch(html, /id="standing-board"/);
     assert.doesNotMatch(html, />Task Board</);
 
-    const standingPage = await fetch('http://127.0.0.1:' + port + '/tasks/standing');
+    const standingPage = await fetch('http://127.0.0.1:' + port + '/tasks/standing', opts);
     const standingHtml = await standingPage.text();
     assert.equal(standingPage.status, 200);
     assert.match(standingHtml, /Standing Tasks/);
@@ -274,16 +279,32 @@ test('app starts and /status responds', async () => {
     assert.doesNotMatch(standingHtml, /id="kanban-board"/);
     assert.doesNotMatch(standingHtml, />Task Board</);
 
-    const kanban = await fetch('http://127.0.0.1:' + port + '/kanban', { redirect: 'manual' });
+    const kanban = await fetch('http://127.0.0.1:' + port + '/kanban', { redirect: 'manual', ...opts });
     assert.equal(kanban.status, 301);
     assert.match(kanban.headers.get('location') || '', /\/task-board$/);
-    const projectsKanban = await fetch('http://127.0.0.1:' + port + '/projects/kanban', { redirect: 'manual' });
+    const projectsKanban = await fetch('http://127.0.0.1:' + port + '/projects/kanban', { redirect: 'manual', ...opts });
     assert.equal(projectsKanban.status, 301);
     assert.match(projectsKanban.headers.get('location') || '', /\/task-board$/);
   } finally {
     child.kill('SIGTERM');
   }
 });
+
+const ADMIN_PASS = require('crypto').randomBytes(12).toString('hex');
+
+async function loginCookie(base, username, password) {
+  const end = Date.now() + 10000;
+  while (Date.now() < end) {
+    const r = await fetch(base + '/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    if (r.ok) return (r.headers.get('set-cookie') || '').split(';')[0];
+    await new Promise(res => setTimeout(res, 150));
+  }
+  throw new Error('login failed');
+}
 
 function runNode(args) {
   return new Promise(resolve => {

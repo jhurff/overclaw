@@ -622,7 +622,7 @@
       opts.credentials = 'include';   // ← THE FIX: send session cookie on every request
       try {
         const r = await fetch(url, opts);
-        if (r.status === 401) { location.href = '/brain/login?next=' + encodeURIComponent(location.pathname + location.search); return {}; }
+        if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search); return {}; }
         return await r.json();
       } catch(e) { return { error: e.message }; }
     }
@@ -1422,7 +1422,7 @@
     /* ── Auth ────────────────────────────────────────────────────────── */
     async function logout() {
       await fetch('/auth/logout', { method:'POST', credentials:'include' });
-      location.href = '/brain/login';
+      location.href = '/login';
     }
 
     /* ── Utilities ───────────────────────────────────────────────────── */

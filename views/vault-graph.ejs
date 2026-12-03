@@ -610,7 +610,7 @@
       try {
         const resp = await fetch('/api/brain/graph', { credentials: 'same-origin' });
         if (resp.status === 401) {
-          window.location.href = '/brain/login?next=' + encodeURIComponent('/vault/graph');
+          window.location.href = '/login?next=' + encodeURIComponent('/vault/graph');
           return;
         }
         if (!resp.ok) throw new Error('HTTP ' + resp.status);

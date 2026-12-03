@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node index.js",
     "dev": "node index.js --dev",
-    "test": "node --test test/*.js"
+    "test": "node --test test/*.js",
+    "set-password": "node scripts/set-password.js"
   },
   "devDependencies": {
     "puppeteer-core": "^24.15.0"

@@ -65,14 +65,15 @@ jobs:
 
           systemctl --user restart overclaw
 
-          # /api/brain/stats requires a bearer token, so do not call it from CI.
-          # GET /swarm is unauthenticated and returns 200 when node is up.
+          # Pages and dashboard APIs need a login, so check the public
+          # /status route (200 when node is up; it exists in older builds too,
+          # so the rollback check below works for either side).
           ok=0
           for i in $(seq 1 30); do
-            code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8355/swarm || true)
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8355/status || true)
             if [ "${code}" = "200" ]; then
               ok=1
-              echo "Health check passed (GET /swarm 200) after ${i} attempt(s)"
+              echo "Health check passed (GET /status 200) after ${i} attempt(s)"
               break
             fi
             sleep 2
@@ -86,7 +87,7 @@ jobs:
             fi
             systemctl --user restart overclaw
             for i in $(seq 1 15); do
-              code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8355/swarm || true)
+              code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8355/status || true)
               if [ "${code}" = "200" ]; then
                 echo "Rollback health check passed"
                 break
@@ -95,5 +96,8 @@ jobs:
             done
             exit 1
           fi
+
+          gate=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8355/api/feed || true)
+          echo "Login gate check: unauthenticated GET /api/feed -> ${gate} (expect 401)"
 
           echo "Deployed ${NEW}"
