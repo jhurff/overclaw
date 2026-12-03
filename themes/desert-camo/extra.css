@@ -1,0 +1,47 @@
+:root { color-scheme: dark; }
+html, body, .lg-page {
+  background-color: var(--oc-bg);
+  background-image:
+    radial-gradient(ellipse 90px 54px at 18% 28%, rgba(129, 97, 60, 0.22) 42%, transparent 44%),
+    radial-gradient(ellipse 70px 80px at 72% 18%, rgba(92, 107, 50, 0.2) 40%, transparent 43%),
+    radial-gradient(ellipse 110px 48px at 42% 78%, rgba(200, 180, 138, 0.12) 42%, transparent 44%),
+    radial-gradient(ellipse 64px 70px at 86% 68%, rgba(90, 67, 44, 0.2) 40%, transparent 43%),
+    radial-gradient(ellipse 50px 40px at 8% 82%, rgba(185, 160, 106, 0.1) 40%, transparent 43%);
+  background-size: 340px 280px;
+  background-attachment: fixed;
+}
+.oc-card, .kb-col, .stat-card, .oc-data-wrap, .agent-card, .lg-card,
+.rx-shell, .tl-wrap, .lf-feed, .lf-row, input, textarea, select, .oc-bg-input,
+.markdown-body, .doc-body, .brain-doc, pre, code, .oc-code {
+  background-image: none;
+}
+.oc-header .main-title,
+.oc-header .tagline,
+.lg-logo,
+.lg-sub,
+.sw-title,
+.tb-title,
+.rx-label,
+.tl-mode,
+.ac-name,
+.lf-agent {
+  font-family: var(--oc-font-display);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.oc-header {
+  border-bottom: 2px solid var(--oc-stripe);
+}
+.lg-logo { font-weight: 800; }
+.rx-count, .rx-shell, .tl-tip, .rx-tooltip {
+  color: var(--oc-text-heading);
+}
+.tl-mode.is-live {
+  color: var(--oc-success-text);
+  border-color: var(--oc-success);
+}
+.tl-mode.is-replay, .rx-replaying .rx-state, .tl-btn[aria-pressed="true"] {
+  color: var(--oc-text-on-accent);
+  background: var(--oc-accent);
+  border-color: var(--oc-accent);
+}

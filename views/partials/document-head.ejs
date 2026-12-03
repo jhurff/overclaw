@@ -17,6 +17,7 @@
 <script>
 (function () {
   var serverId = <%- JSON.stringify(typeof themeId !== 'undefined' ? themeId : 'matrix') %>;
+  var defaultId = <%- JSON.stringify(typeof themeDefaultId !== 'undefined' ? themeDefaultId : (typeof themeId !== 'undefined' ? themeId : 'matrix')) %>;
   var effects = <%- JSON.stringify(typeof themeEffects !== 'undefined' ? themeEffects : []) %>;
   var themeColor = <%- JSON.stringify(typeof themeColor !== 'undefined' ? themeColor : '#000000') %>;
   var fontHref = <%- JSON.stringify(typeof themeFontStylesheet !== 'undefined' ? themeFontStylesheet : '') %>;
@@ -25,11 +26,35 @@
   try { cached = JSON.parse(localStorage.getItem('overclaw-theme-pack') || 'null'); } catch (e) { cached = null; }
   var pending = '';
   try { pending = localStorage.getItem('overclaw-theme-pending') || ''; } catch (e) { pending = ''; }
-  if (pending && cached && cached.id === pending && cached.css && style) {
+  var pref = '';
+  try { pref = localStorage.getItem('overclaw-theme-pref') || ''; } catch (e) { pref = ''; }
+  var q = '';
+  try { q = String(new URLSearchParams(window.location.search).get('theme') || '').trim().toLowerCase(); } catch (e) { q = ''; }
+  if (q === 'default' || q === 'reset') {
+    pref = '';
+    try { localStorage.removeItem('overclaw-theme-pref'); } catch (e) {}
+  } else if (/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(q)) {
+    pref = q;
+    try { localStorage.setItem('overclaw-theme-pref', q); } catch (e) {}
+  }
+  function applyCache(id) {
+    if (!cached || cached.id !== id || !cached.css) return false;
+    if (!style) {
+      style = document.createElement('style');
+      style.id = 'oc-theme-server';
+      document.head.appendChild(style);
+    }
     style.textContent = cached.css;
     serverId = cached.id;
     effects = cached.effects || effects;
     themeColor = cached.themeColor || themeColor;
+    fontHref = cached.fontStylesheet || fontHref;
+    return true;
+  }
+  if (pending && cached && cached.id === pending && cached.css && style) {
+    applyCache(pending);
+  } else if (pref && pref !== serverId && applyCache(pref)) {
+    /* browser override, keep the site default unchanged */
   } else if ((!style || !style.textContent) && cached && cached.css) {
     if (!style) {
       style = document.createElement('style');
@@ -42,11 +67,12 @@
     effects = cached.effects || effects;
   }
   document.documentElement.setAttribute('data-theme', serverId);
+  document.documentElement.setAttribute('data-theme-default', defaultId);
   document.documentElement.setAttribute('data-effects', (effects || []).join(' '));
   var meta = document.querySelector('meta[name="theme-color"]');
   if (meta && themeColor) meta.setAttribute('content', themeColor);
   try {
-    if (style && style.textContent) {
+    if (style && style.textContent && (!pref || pref === serverId)) {
       localStorage.setItem('overclaw-theme-pack', JSON.stringify({
         id: serverId,
         css: style.textContent,

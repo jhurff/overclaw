@@ -199,6 +199,34 @@ body > * { position: relative; z-index: 1; }
   text-decoration: none;
 }
 .oc-header .control-button[hidden] { display: none; }
+.oc-header .theme-pref-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0.25rem;
+  color: var(--oc-text-header);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.oc-header .theme-pref {
+  background: var(--oc-bg-input);
+  color: var(--oc-text);
+  border: 1px solid var(--oc-border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  min-height: 32px;
+  font: inherit;
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+.oc-header .theme-pref:focus {
+  outline: 2px solid var(--oc-focus);
+  outline-offset: 1px;
+}
+
 .oc-header .control-button .ctrl-icon { display: none; }
 .oc-header {
   min-height: calc(var(--oc-header-height) + env(safe-area-inset-top, 0px));

@@ -62,8 +62,8 @@ test('built-in packs define every token and Matrix is the default', () => {
   assert.equal(active.fallback, false);
   assert.equal(active.builtin, true);
   const ids = store.list().map(t => t.id);
-  assert.deepEqual(ids.filter(id => ['matrix', 'usa', 'neutral'].includes(id)).sort(), ['matrix', 'neutral', 'usa']);
-  for (const id of ['matrix', 'usa', 'neutral']) {
+  assert.deepEqual(ids.filter(id => ['matrix', 'usa', 'neutral', 'desert-camo'].includes(id)).sort(), ['desert-camo', 'matrix', 'neutral', 'usa']);
+  for (const id of ['matrix', 'usa', 'neutral', 'desert-camo']) {
     const pack = store.get(id);
     const missing = THEME_TOKEN_KEYS.filter(key => !pack.tokens[key]);
     assert.deepEqual(missing, [], id + ' is missing tokens');
@@ -113,6 +113,7 @@ test('built-in packs cannot be removed', () => {
   const { store } = tempStore();
   assert.throws(() => store.remove('matrix'), (err) => err instanceof ThemeError && err.status === 403);
   assert.throws(() => store.remove('usa'), (err) => err.status === 403);
+  assert.throws(() => store.remove('desert-camo'), (err) => err.status === 403);
 });
 
 test('sample pack file validates and can be imported, then removed', () => {
@@ -261,6 +262,88 @@ test('HTTP routes switch, reset, reject a bad import, and refuse to delete Matri
     const manifest = await fetch(base + '/manifest.webmanifest').then(r => r.json());
     assert.equal(manifest.display, 'standalone');
     assert.equal(manifest.theme_color.toLowerCase(), '#000000');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('Desert Camo is a free built-in pack and is not the default', () => {
+  const { store } = tempStore();
+  const pack = store.get('desert-camo');
+  assert.equal(pack.builtin, true);
+  assert.equal(pack.active, false);
+  assert.equal(store.getActive().id, 'matrix');
+  assert.equal(pack.fonts.stylesheet, '');
+  assert.equal(pack.css.toLowerCase().includes('fonts.googleapis.com'), false);
+  assert.equal(/url\s*\(/i.test(pack.css), false);
+  const missing = THEME_TOKEN_KEYS.filter(key => !pack.tokens[key]);
+  assert.deepEqual(missing, []);
+  assert.match(pack.tokens['--oc-bg'], /^#2A261C$/i);
+  assert.match(pack.tokens['--oc-accent'], /^#C4A35A$/i);
+  assert.match(pack.tokens['--oc-text'], /^#EDE4D0$/i);
+  assert.match(pack.description, /free/i);
+  assert.match(pack.description, /original generic camo/i);
+  assert.match(pack.css, /radial-gradient/);
+  assert.equal(store.reset().id, 'matrix');
+  assert.equal(store.getActive().id, 'matrix');
+});
+
+test('a theme query previews a pack without changing the saved default', () => {
+  const { resolveRequestTheme } = require('../lib/themePacks');
+  const { store } = tempStore();
+  store.setActive('matrix');
+  const preview = resolveRequestTheme(store, 'desert-camo');
+  assert.equal(preview.pack.id, 'desert-camo');
+  assert.equal(preview.preview, true);
+  assert.equal(preview.defaultId, 'matrix');
+  assert.equal(store.getActive().id, 'matrix');
+  const ignored = resolveRequestTheme(store, '../x');
+  assert.equal(ignored.pack.id, 'matrix');
+  assert.equal(ignored.preview, false);
+  const cleared = resolveRequestTheme(store, 'default');
+  assert.equal(cleared.pack.id, 'matrix');
+  assert.equal(cleared.preview, false);
+});
+
+test('GET ?theme= paints a preview and leaves the site default in place', async () => {
+  const { store } = tempStore();
+  const { resolveRequestTheme } = require('../lib/themePacks');
+  const app = express();
+  app.use((req, res, next) => {
+    const resolved = resolveRequestTheme(store, req.query && req.query.theme);
+    res.json({
+      themeId: resolved.pack.id,
+      defaultId: resolved.defaultId,
+      preview: resolved.preview,
+      saved: store.getActive().id,
+    });
+  });
+  const server = await new Promise((resolve) => {
+    const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+  });
+  const base = 'http://127.0.0.1:' + server.address().port;
+  try {
+    const preview = await fetch(base + '/?theme=desert-camo').then(r => r.json());
+    assert.equal(preview.themeId, 'desert-camo');
+    assert.equal(preview.preview, true);
+    assert.equal(preview.saved, 'matrix');
+    const def = await fetch(base + '/').then(r => r.json());
+    assert.equal(def.themeId, 'matrix');
+    assert.equal(def.preview, false);
+    assert.equal(store.getActive().id, 'matrix');
+    const listed = await new Promise((resolve) => {
+      const inner = express();
+      inner.use(express.json());
+      registerThemeRoutes(inner, store);
+      const s = inner.listen(0, '127.0.0.1', async () => {
+        const b = 'http://127.0.0.1:' + s.address().port;
+        const pack = await fetch(b + '/api/themes/desert-camo').then(r => r.json());
+        const active = await fetch(b + '/api/themes/active').then(r => r.json());
+        s.close(() => resolve({ pack, active }));
+      });
+    });
+    assert.equal(listed.pack.id, 'desert-camo');
+    assert.equal(listed.active.id, 'matrix');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
