@@ -9,6 +9,7 @@ const { spawn } = require('child_process');
 const BrainStore = require('../lib/BrainStore');
 
 const ROOT = path.join(__dirname, '..');
+const PASS = require('crypto').randomBytes(12).toString('hex');
 const CHROME = ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/local/bin/google-chrome']
   .find(p => fs.existsSync(p));
 
@@ -71,26 +72,39 @@ test('live feed panel, polling and roster status', { timeout: 120000, skip: !CHR
     env: {
       ...process.env, PORT: String(port), BIND_HOST: '127.0.0.1', BRAIN_DB_PATH: dbPath,
       VAULT_PATH: path.join(dir, 'vault'), OPENCLAW_API_TOKEN: '', OPENCLAW_GATEWAY_URL: '',
+      OVERCLAW_ADMIN_USER: 'test-admin', OVERCLAW_ADMIN_PASS: PASS, MCP_API_KEY: '',
     },
     stdio: 'ignore',
   });
   let browser;
   try {
-    await waitFor(async () => (await fetch(base + '/swarm')).status === 200, 30000, 'server');
+    await waitFor(async () => (await fetch(base + '/status')).status === 200, 30000, 'server');
+    assert.equal((await fetch(base + '/api/feed')).status, 401);
+    const cookie = await waitFor(async () => {
+      const r = await fetch(base + '/auth/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'test-admin', password: PASS }),
+      });
+      return r.ok ? (r.headers.get('set-cookie') || '').split(';')[0] : null;
+    }, 10000, 'login');
+    const H = { headers: { cookie } };
+    const [cName, cValue] = cookie.split('=');
 
-    const feed = await (await fetch(base + '/api/feed?limit=50')).json();
+    const feed = await (await fetch(base + '/api/feed?limit=50', H)).json();
     assert.ok(Array.isArray(feed.events) && feed.events.length >= 2);
     assert.equal(typeof feed.serverTime, 'number');
     assert.ok(feed.stats.events15m >= 2);
-    const future = await (await fetch(base + '/api/feed?since=' + (Date.now() + 60000))).json();
+    assert.equal(typeof feed.stats.opsToday, 'number');
+    const future = await (await fetch(base + '/api/feed?since=' + (Date.now() + 60000), H)).json();
     assert.equal(future.events.length, 0);
-    assert.equal((await fetch(base + '/api/swarm/summary')).status, 200);
+    assert.equal((await fetch(base + '/api/swarm/summary', H)).status, 200);
 
     browser = await puppeteer.launch({
       executablePath: CHROME, headless: true,
       args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
     });
     const page = await browser.newPage();
+    await page.setCookie({ name: cName, value: cValue, url: base });
     await page.evaluateOnNewDocument(() => { try { localStorage.removeItem('oc-feed-chips'); } catch (e) {} });
     await page.setViewport({ width: 1280, height: 900 });
     await page.goto(base + '/swarm', { waitUntil: 'domcontentloaded' });
@@ -140,6 +154,15 @@ test('live feed panel, polling and roster status', { timeout: 120000, skip: !CHR
     assert.equal(roster.c, 'Idle');
     assert.match(roster.cLine, /No recent activity/);
 
+    // The reactor hero is drawn and knows the roster.
+    await page.waitForFunction(() => window.OCReactor && window.OCReactor._debug().nodes >= 3);
+    const rx0 = await page.evaluate(() => Object.assign(window.OCReactor._debug(), {
+      canvas: !!document.querySelector('#rx-root canvas.rx-canvas'),
+      count: document.querySelector('#rx-root .rx-count').textContent,
+    }));
+    assert.equal(rx0.canvas, true);
+    assert.equal(rx0.running, true);
+
     // A new event shows up within one poll or two, at the top.
     const store = new BrainStore(dbPath);
     store.putDoc('05 - Research/Fresh Note.md', '# Fresh\n', { updatedBy: 'agent-c' });
@@ -154,6 +177,9 @@ test('live feed panel, polling and roster status', { timeout: 120000, skip: !CHR
       return ids.length - new Set(ids).size;
     });
     assert.equal(dupes, 0);
+    // ...and the reactor takes it in: a packet flies from agent-c into the core.
+    await page.waitForFunction((before) => window.OCReactor._debug().processed > before
+      && /agent-c/.test(document.querySelector('#rx-root .rx-tk-agent').textContent), { timeout: 12000 }, rx0.processed);
     await page.waitForFunction(() => {
       const c = document.querySelector('.agent-card[data-agent="agentc"] .lf-state');
       return c && c.textContent === 'Working';

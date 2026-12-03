@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <%- include('partials/document-head') %>
+  <meta name="robots" content="noindex">
+  <style>
+    html, body { height:100%; margin:0; }
+    .lg-page { display:flex; align-items:center; justify-content:center; min-height:100vh; min-height:100dvh; padding:16px; box-sizing:border-box; background:var(--oc-bg); }
+    .lg-card { background:var(--oc-bg-card); border:1px solid var(--oc-border); border-radius:14px; padding:36px 40px; width:100%; max-width:380px; box-shadow:0 12px 48px var(--oc-overlay); box-sizing:border-box; }
+    .lg-logo { font-family:var(--oc-font-mono, monospace); font-size:24px; font-weight:800; color:var(--oc-accent); letter-spacing:.08em; margin-bottom:4px; }
+    .lg-sub { font-size:13px; color:var(--oc-text-faint); margin-bottom:26px; text-transform:uppercase; letter-spacing:.12em; }
+    .lg-label { display:block; font-size:12px; font-weight:600; color:var(--oc-text-muted); margin-bottom:6px; }
+    .lg-input { width:100%; background:var(--oc-bg-input); border:1px solid var(--oc-border); border-radius:8px; color:var(--oc-text); padding:10px 14px; font-size:16px; box-sizing:border-box; margin-bottom:16px; }
+    .lg-input:focus { outline:none; border-color:var(--oc-accent); }
+    .lg-btn { width:100%; background:var(--oc-accent); color:var(--oc-text-on-accent); border:none; border-radius:8px; padding:11px; font-size:16px; font-weight:700; cursor:pointer; margin-top:4px; min-height:48px; }
+    .lg-btn:hover { background:var(--oc-accent-hover); }
+    .lg-btn[disabled] { opacity:.5; cursor:not-allowed; }
+    .lg-err { color:var(--oc-danger-text); font-size:13px; margin:0 0 14px; }
+    .lg-note { border:1px solid var(--oc-warning, var(--oc-border)); background:var(--oc-warning-soft, transparent); color:var(--oc-text); border-radius:8px; padding:12px 14px; font-size:13px; line-height:1.5; margin-bottom:18px; }
+    .lg-note code { font-family:var(--oc-font-mono, monospace); font-size:12px; color:var(--oc-accent); word-break:break-all; }
+  </style>
+</head>
+<body>
+  <main class="lg-page">
+    <div class="lg-card">
+      <div class="lg-logo">OVERCLAW</div>
+      <div class="lg-sub">Sign in to the dashboard</div>
+      <% if (!dbReady) { %>
+        <div class="lg-note" id="lg-locked">Sign-in is unavailable because the database did not load. Check the service logs on the host.</div>
+      <% } else if (!configured) { %>
+        <div class="lg-note" id="lg-locked">
+          The admin password isn't configured yet, so OverClaw is locked.
+          On the OverClaw host, run <code>npm run set-password -- &lt;username&gt;</code>
+          in the OverClaw folder, then sign in here.
+        </div>
+      <% } %>
+      <% if (error) { %><p class="lg-err" role="alert"><%= error %></p><% } %>
+      <form method="post" action="/auth/login" autocomplete="on">
+        <input type="hidden" name="next" value="<%= next %>">
+        <label class="lg-label" for="username">Username</label>
+        <input class="lg-input" type="text" id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus <%= configured ? '' : 'disabled' %>>
+        <label class="lg-label" for="password">Password</label>
+        <input class="lg-input" type="password" id="password" name="password" autocomplete="current-password" required <%= configured ? '' : 'disabled' %>>
+        <button class="lg-btn" type="submit" <%= configured ? '' : 'disabled' %>>Sign in</button>
+      </form>
+    </div>
+  </main>
+</body>
+</html>

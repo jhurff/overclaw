@@ -6,6 +6,7 @@ const fs = require('fs').promises; // For async file operations
 const crypto = require('crypto');
 const ClawBridge = require('./lib/ClawBridge'); // Import ClawBridge
 const swarmFeed = require('./lib/feed');
+const { createAuth } = require('./lib/auth');
 const ASSET_V = String(Date.now());
 const VaultReader = require('./lib/VaultReader'); // Vault integration
 const McpServer  = require('./lib/McpServer');   // MCP protocol server
@@ -124,6 +125,9 @@ app.set('views', path.join(__dirname, 'views'));
 // Serve static files from the 'public' directory
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.json({ limit: '256kb' }));
+app.use(express.urlencoded({ extended: false, limit: '16kb' }));
+// Tailscale Serve and other local proxies terminate HTTPS on loopback.
+app.set('trust proxy', 'loopback');
 
 app.use((req, res, next) => {
   try {
@@ -146,6 +150,22 @@ app.use((req, res, next) => {
   next();
 });
 
+
+// ---------------------------------------------------------------------------
+// Login gate: every page and dashboard API needs a session. Agent routes keep
+// their existing bearer-key auth. Fails closed until a user exists.
+// See lib/auth.js for the exact route lists and README "Login".
+// ---------------------------------------------------------------------------
+const auth = createAuth({
+  brainStore,
+  mcpApiKey: process.env.MCP_API_KEY || ocConfig.mcpApiKey || null,
+  bcrypt: require('bcrypt'),
+});
+app.get('/healthz', (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ ok: true }); });
+app.use(auth.gate);
+app.get('/login', auth.loginPage);
+app.get('/logout', auth.logout);
+app.post('/logout', auth.logout);
 
 // ---------------------------------------------------------------------------
 // Build / version info — captured once at process start.
@@ -2683,7 +2703,7 @@ function brainAuth(req, res, next) {
   // Neither bearer nor session — redirect browsers, reject API callers
   const wantsBrowser = !auth && (req.headers.accept || '').includes('text/html');
   if (wantsBrowser) {
-    return res.redirect('/brain/login?next=' + encodeURIComponent(req.originalUrl));
+    return res.redirect('/login?next=' + encodeURIComponent(req.originalUrl));
   }
   return res.status(401).json({ error: 'Unauthorized' });
 }
@@ -2702,30 +2722,19 @@ function parseCookies(str) {
 // ---------------------------------------------------------------------------
 const bcrypt = require('bcrypt');
 
-app.post('/auth/login', async (req, res) => {
-  if (!brainStore) return res.status(503).json({ error: 'BrainStore unavailable' });
-  const { username, password } = req.body || {};
-  if (!username || !password) return res.status(400).json({ error: 'username and password required' });
-  const user = brainStore.getUserByUsername(username);
-  if (!user) return res.status(401).json({ error: 'Invalid credentials' });
-  const ok = await bcrypt.compare(password, user.password_hash);
-  if (!ok) return res.status(401).json({ error: 'Invalid credentials' });
-  const token = crypto.randomBytes(32).toString('hex');
-  brainStore.createSession({ token, userId: user.id, ip: req.ip });
-  brainStore.updateLastLogin(user.id);
-  res.setHeader('Set-Cookie',
-    `brain_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30*24*3600}`);
-  res.json({ ok: true, username: user.username, role: user.role });
+// Coarse per-IP cap on top of the per-IP and per-username limiter in lib/auth.js.
+const loginRateLimit = require('express-rate-limit').rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: (req, res) => {
+    if (req.is('application/x-www-form-urlencoded')) return res.redirect(303, '/login?error=Too%20many%20attempts.%20Try%20again%20later');
+    return res.status(429).json({ error: 'Too many attempts. Try again later' });
+  },
 });
-
-app.post('/auth/logout', (req, res) => {
-  const cookies = parseCookies(req.headers.cookie || '');
-  if (cookies['brain_session'] && brainStore) {
-    brainStore.deleteSession(cookies['brain_session']);
-  }
-  res.setHeader('Set-Cookie', 'brain_session=; Path=/; Max-Age=0');
-  res.json({ ok: true });
-});
+app.post('/auth/login', loginRateLimit, auth.login);
+app.post('/auth/logout', auth.logout);
 
 app.get('/auth/me', brainAuth, (req, res) => {
   res.json({ actor: req.brainActor });
@@ -2932,7 +2941,8 @@ app.get('/brain/history', brainAuth, (req, res) => {
   res.render('brain-history', { title: 'AI Brain History', actor: req.brainActor, docPath: req.query.path || '' });
 });
 app.get('/brain/login', (req, res) => {
-  res.render('brain-login', { title: 'OverClaw Sign In' });
+  const next = typeof req.query.next === 'string' ? req.query.next : '/brain';
+  res.redirect(302, '/login?next=' + encodeURIComponent(next));
 });
 
 registerThemeRoutes(app, themeStore);

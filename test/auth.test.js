@@ -1,0 +1,176 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn, spawnSync } = require('child_process');
+const { classify, safeNext, LoginLimiter } = require('../lib/auth');
+
+const ROOT = path.join(__dirname, '..');
+
+function req(method, p) { return { method, path: p }; }
+
+test('classify: pages and dashboard APIs are gated, agent routes keep their own auth', () => {
+  for (const p of ['/swarm', '/activity', '/api/feed', '/api/swarm/summary', '/api/overclaw-config', '/task-board', '/config', '/api/vault/task-board', '/version', '/settings/themes'])
+    assert.equal(classify(req('GET', p)), 'gated', p);
+  for (const p of ['/login', '/status', '/healthz', '/api/version', '/auth/login', '/logout'])
+    assert.equal(classify(req('GET', p)), 'public', p);
+  for (const p of ['/mcp', '/mcp/sse', '/api/brain/doc', '/api/agent/tasks'])
+    assert.equal(classify(req('GET', p)), 'self', p);
+  assert.equal(classify(req('POST', '/api/alerts/close-by-job')), 'self');
+  assert.equal(classify(req('POST', '/api/gap/record')), 'legacy');
+  assert.equal(classify(req('POST', '/api/vault/task-board/assign')), 'legacy');
+  assert.equal(classify(req('GET', '/api/vault/notifications/agent-a')), 'legacy');
+  assert.equal(classify(req('GET', '/api/gap/record')), 'gated');
+  assert.equal(classify(req('POST', '/api/themes/active')), 'gated');
+  assert.equal(classify(req('GET', '/api/themes/active')), 'public');
+});
+
+test('safeNext only allows same-site paths', () => {
+  assert.equal(safeNext('/activity?agent=agent-a'), '/activity?agent=agent-a');
+  assert.equal(safeNext('//evil.example/x'), '/swarm');
+  assert.equal(safeNext('https://evil.example'), '/swarm');
+  assert.equal(safeNext('/\\evil.example'), '/swarm');
+  assert.equal(safeNext('/login?next=/x'), '/swarm');
+  assert.equal(safeNext(''), '/swarm');
+});
+
+test('LoginLimiter blocks after max failures and resets after the window', () => {
+  let t = 0;
+  const l = new LoginLimiter({ max: 3, windowMs: 1000, now: () => t });
+  const keys = ['ip:1', 'user:a'];
+  for (let i = 0; i < 3; i++) { assert.equal(l.retryAfterSec(keys), 0); l.fail(keys); }
+  assert.ok(l.retryAfterSec(keys) > 0);
+  assert.ok(l.retryAfterSec(['user:a']) > 0, 'username key also blocks other IPs');
+  t = 1001;
+  assert.equal(l.retryAfterSec(keys), 0);
+});
+
+function start(dbPath, port, extra = {}) {
+  const child = spawn(process.execPath, ['index.js'], {
+    cwd: ROOT,
+    env: {
+      ...process.env, PORT: String(port), BIND_HOST: '127.0.0.1', BRAIN_DB_PATH: dbPath,
+      VAULT_PATH: path.join(path.dirname(dbPath), 'vault'), OPENCLAW_API_TOKEN: '', OPENCLAW_GATEWAY_URL: '',
+      OVERCLAW_ADMIN_USER: '', OVERCLAW_ADMIN_PASS: '', ...extra,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let log = '';
+  child.stdout.on('data', d => { log += d; });
+  child.stderr.on('data', d => { log += d; });
+  child.log = () => log.slice(-1500);
+  return child;
+}
+
+async function up(base, child) {
+  const end = Date.now() + 20000;
+  while (Date.now() < end) {
+    if (child.exitCode != null) throw new Error('server exited\n' + child.log());
+    try { if ((await fetch(base + '/status')).ok) return; } catch {}
+    await new Promise(r => setTimeout(r, 150));
+  }
+  throw new Error('server did not start\n' + child.log());
+}
+
+test('login gate: fails closed, set-password CLI, sessions, agent key, rate limit, logout', { timeout: 90000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-auth-'));
+  const dbPath = path.join(dir, 'brain.db');
+  const key = crypto.randomBytes(16).toString('hex');
+  const pass = crypto.randomBytes(12).toString('hex');
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const base = 'http://127.0.0.1:' + port;
+  const child = start(dbPath, port, { MCP_API_KEY: key });
+  const st = async (u, o = {}) => fetch(base + u, { redirect: 'manual', ...o });
+  try {
+    await up(base, child);
+
+    // No user yet: everything gated stays locked and the login page says so.
+    const locked = await st('/swarm', { headers: { accept: 'text/html' } });
+    assert.equal(locked.status, 302);
+    assert.equal(locked.headers.get('location'), '/login?next=%2Fswarm');
+    assert.equal((await st('/api/feed')).status, 401);
+    assert.match(await (await fetch(base + '/login')).text(), /isn't configured yet/);
+    const early = await st('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'agent-a', password: 'x' }) });
+    assert.equal(early.status, 503);
+    assert.equal((await st('/healthz')).status, 200);
+    assert.equal((await st('/api/version')).status, 200);
+
+    // CLI: rejects short passwords, then writes only a hash.
+    const env = { ...process.env, BRAIN_DB_PATH: dbPath };
+    const bad = spawnSync(process.execPath, ['scripts/set-password.js', 'agent-a'], { cwd: ROOT, input: 'short\n', env });
+    assert.equal(bad.status, 1);
+    const ok = spawnSync(process.execPath, ['scripts/set-password.js', 'agent-a'], { cwd: ROOT, input: pass + '\n', env });
+    assert.equal(ok.status, 0, String(ok.stderr));
+    assert.doesNotMatch(String(ok.stdout) + String(ok.stderr), new RegExp(pass));
+    const BrainStore = require('../lib/BrainStore');
+    const s = new BrainStore(dbPath);
+    const row = s.getUserByUsername('agent-a');
+    s.close();
+    assert.match(row.password_hash, /^\$2[aby]\$12\$/);
+
+    // Agent bearer key still works on agent routes and on dashboard APIs.
+    const H = { headers: { Authorization: 'Bearer ' + key, 'X-Agent-Name': 'agent-b' } };
+    assert.equal((await st('/api/brain/stats', H)).status, 200);
+    assert.equal((await st('/mcp', H)).status, 200);
+    assert.equal((await st('/api/feed', H)).status, 200);
+    assert.equal((await st('/api/brain/stats')).status, 401);
+    assert.equal((await st('/mcp')).status, 401);
+    assert.equal((await st('/api/feed', { headers: { Authorization: 'Bearer wrong' } })).status, 401);
+
+    // Form login redirects back to the requested page and sets a hardened cookie.
+    const form = await st('/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ username: 'agent-a', password: pass, next: '/activity?agent=agent-b' }).toString(),
+    });
+    assert.equal(form.status, 303);
+    assert.equal(form.headers.get('location'), '/activity?agent=agent-b');
+    const sc = form.headers.get('set-cookie');
+    assert.match(sc, /HttpOnly/); assert.match(sc, /SameSite=Lax/); assert.doesNotMatch(sc, /Secure/);
+    const cookie = sc.split(';')[0];
+    assert.equal((await st('/swarm', { headers: { cookie } })).status, 200);
+    assert.equal((await st('/api/feed', { headers: { cookie } })).status, 200);
+    assert.equal((await st('/login', { headers: { cookie } })).status, 302);
+
+    // HTTPS via a loopback proxy gets the Secure flag.
+    const viaProxy = await st('/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-Proto': 'https' },
+      body: JSON.stringify({ username: 'agent-a', password: pass }),
+    });
+    assert.match(viaProxy.headers.get('set-cookie'), /Secure/);
+
+    // Open redirects are refused.
+    const evil = await st('/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ username: 'agent-a', password: pass, next: '//evil.example' }).toString(),
+    });
+    assert.equal(evil.headers.get('location'), '/swarm');
+
+    // Logout ends the session.
+    const out = await st('/logout', { headers: { cookie } });
+    assert.equal(out.status, 303);
+    assert.equal((await st('/api/feed', { headers: { cookie } })).status, 401);
+
+    // Rate limit: repeated failures get 429, even with the right password afterwards.
+    const codes = [];
+    for (let i = 0; i < 9; i++) {
+      codes.push((await st('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'agent-a', password: 'nope' + i }) })).status);
+    }
+    assert.deepEqual(codes.slice(0, 8), [401, 401, 401, 401, 401, 401, 401, 401]);
+    assert.equal(codes[8], 429);
+    const blocked = await st('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'agent-a', password: pass }) });
+    assert.equal(blocked.status, 429);
+    assert.ok(Number(blocked.headers.get('retry-after')) > 0);
+
+    // --delete removes the login and the app is locked again.
+    const del = spawnSync(process.execPath, ['scripts/set-password.js', '--delete', 'agent-a'], { cwd: ROOT, env });
+    assert.equal(del.status, 0);
+    assert.match(await (await fetch(base + '/login')).text(), /isn't configured yet/);
+  } finally {
+    child.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
