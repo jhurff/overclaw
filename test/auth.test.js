@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
-const { classify, safeNext, loginPath, sanitizeThemeId, LoginLimiter } = require('../lib/auth');
+const { classify, safeNext, loginPath, sanitizeThemeId, LoginLimiter, isWriteMethod, canWrite, isBcryptHash, parseHashText, seedViewerFromEnv } = require('../lib/auth');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -232,6 +232,177 @@ test('login gate: fails closed, set-password CLI, sessions, agent key, rate limi
     const del = spawnSync(process.execPath, ['scripts/set-password.js', '--delete', 'agent-a'], { cwd: ROOT, env });
     assert.equal(del.status, 0);
     assert.match(await (await fetch(base + '/login')).text(), /isn't configured yet/);
+  } finally {
+    child.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('write helpers and bcrypt hash parsing', () => {
+  assert.equal(isWriteMethod('POST'), true);
+  assert.equal(isWriteMethod('put'), true);
+  assert.equal(isWriteMethod('PATCH'), true);
+  assert.equal(isWriteMethod('DELETE'), true);
+  assert.equal(isWriteMethod('GET'), false);
+  assert.equal(isWriteMethod('HEAD'), false);
+  assert.equal(isWriteMethod('OPTIONS'), false);
+  assert.equal(canWrite('admin'), true);
+  assert.equal(canWrite('editor'), true);
+  assert.equal(canWrite('viewer'), false);
+  assert.equal(canWrite(''), false);
+  assert.equal(canWrite(undefined), false);
+  assert.equal(isBcryptHash('$2b$12$' + 'a'.repeat(53)), true);
+  assert.equal(isBcryptHash('password-not-a-hash'), false);
+  assert.equal(isBcryptHash('$2b$12$short'), false);
+  assert.equal(parseHashText("# comment\nOVERCLAW_VIEWER_PASSWORD_HASH='$2b$12$" + 'a'.repeat(53) + "'\n"), '$2b$12$' + 'a'.repeat(53));
+  assert.equal(parseHashText('$2a$10$' + 'b'.repeat(53)), '$2a$10$' + 'b'.repeat(53));
+});
+
+test('seedViewerFromEnv creates a viewer from a hash, never from a password, and leaves an existing user alone', () => {
+  const bcrypt = require('bcrypt');
+  const BrainStore = require('../lib/BrainStore');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-viewer-seed-'));
+  const store = new BrainStore(path.join(dir, 'brain.db'));
+  try {
+    const pass = crypto.randomBytes(16).toString('hex');
+    const hash = bcrypt.hashSync(pass, 10);
+    assert.equal(seedViewerFromEnv(store, {}).reason, 'unset');
+    assert.equal(seedViewerFromEnv(store, { OVERCLAW_VIEWER_USER: 'x', OVERCLAW_VIEWER_PASSWORD_HASH: 'not-a-hash' }).reason, 'bad-username');
+    assert.equal(seedViewerFromEnv(store, { OVERCLAW_VIEWER_USER: 'qa-viewer', OVERCLAW_VIEWER_PASSWORD_HASH: pass }).reason, 'bad-hash');
+    assert.equal(store.getUserByUsername('qa-viewer'), undefined);
+    const created = seedViewerFromEnv(store, { OVERCLAW_VIEWER_USER: 'qa-viewer', OVERCLAW_VIEWER_PASSWORD_HASH: hash });
+    assert.deepEqual(created, { ok: true, reason: 'created' });
+    const row = store.getUserByUsername('qa-viewer');
+    assert.equal(row.role, 'viewer');
+    assert.equal(row.password_hash, hash);
+    const again = seedViewerFromEnv(store, { OVERCLAW_VIEWER_USER: 'qa-viewer', OVERCLAW_VIEWER_PASSWORD_HASH: '$2b$10$' + 'c'.repeat(53) });
+    assert.deepEqual(again, { ok: true, reason: 'exists' });
+    assert.equal(store.getUserByUsername('qa-viewer').password_hash, hash);
+
+    const file = path.join(dir, 'viewer.hash');
+    const other = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
+    fs.writeFileSync(file, 'OVERCLAW_VIEWER_PASSWORD_HASH="' + other + '"\n', { mode: 0o600 });
+    const fromFile = seedViewerFromEnv(store, { OVERCLAW_VIEWER_USER: 'qa-viewer-2', OVERCLAW_VIEWER_PASSWORD_HASH_FILE: file });
+    assert.deepEqual(fromFile, { ok: true, reason: 'created' });
+    assert.equal(store.getUserByUsername('qa-viewer-2').role, 'viewer');
+    assert.equal(store.getUserByUsername('qa-viewer-2').password_hash, other);
+    assert.equal(seedViewerFromEnv(store, { OVERCLAW_VIEWER_USER: 'qa-viewer-3', OVERCLAW_VIEWER_PASSWORD_HASH_FILE: path.join(dir, 'missing') }).reason, 'hash-file');
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('viewer login can read pages and APIs, is denied on writes, and can still preview a theme', { timeout: 60000 }, async () => {
+  const bcrypt = require('bcrypt');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-viewer-http-'));
+  const dbPath = path.join(dir, 'brain.db');
+  const viewerPass = crypto.randomBytes(16).toString('hex');
+  const adminPass = crypto.randomBytes(16).toString('hex');
+  const hash = bcrypt.hashSync(viewerPass, 10);
+  const hashFile = path.join(dir, 'viewer.hash');
+  fs.writeFileSync(hashFile, hash + '\n', { mode: 0o600 });
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const base = 'http://127.0.0.1:' + port;
+  const child = start(dbPath, port, {
+    OVERCLAW_VIEWER_USER: 'qa-viewer',
+    OVERCLAW_VIEWER_PASSWORD_HASH_FILE: hashFile,
+    OVERCLAW_ADMIN_USER: 'qa-admin',
+    OVERCLAW_ADMIN_PASS: adminPass,
+  });
+  const st = async (u, o = {}) => fetch(base + u, { redirect: 'manual', ...o });
+  try {
+    await up(base, child);
+    // Wait for the async admin seed as well as the sync viewer seed.
+    const end = Date.now() + 15000;
+    let login;
+    while (Date.now() < end) {
+      login = await st('/auth/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'qa-viewer', password: viewerPass }),
+      });
+      if (login.status === 200) break;
+      await new Promise(r => setTimeout(r, 150));
+    }
+    assert.equal(login.status, 200, child.log());
+    const body = await login.json();
+    assert.equal(body.role, 'viewer');
+    assert.equal(body.username, 'qa-viewer');
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    const H = { headers: { cookie } };
+
+    assert.equal((await st('/swarm', H)).status, 200);
+    assert.equal((await st('/api/feed', H)).status, 200);
+    assert.equal((await st('/api/feed/payload?id=v1', H)).status, 404);
+    assert.equal((await st('/agent?name=agent-a', H)).status, 200);
+    assert.equal((await st('/api/themes', H)).status, 200);
+    const before = await (await fetch(base + '/api/themes/active')).json();
+
+    const preview = await st('/swarm?theme=usa', H);
+    assert.equal(preview.status, 200);
+    const html = await preview.text();
+    assert.match(html, /var serverId = "usa"/);
+    assert.doesNotMatch(html, /This login is read-only/);
+
+    const deny = async (method, url, extra = {}) => {
+      const r = await st(url, { method, headers: { cookie, 'Content-Type': 'application/json', ...(extra.headers || {}) }, body: extra.body || JSON.stringify({ id: 'matrix' }) });
+      assert.equal(r.status, 403, method + ' ' + url);
+      const j = await r.json();
+      assert.equal(j.error, 'Forbidden');
+      assert.equal(j.reason, 'This login is read-only');
+      return j;
+    };
+    await deny('POST', '/api/themes/active');
+    await deny('POST', '/api/themes/reset');
+    await deny('POST', '/api/themes/import', { body: JSON.stringify({ pack: { id: 'x' } }) });
+    await deny('DELETE', '/api/themes/desert-camo');
+    await deny('POST', '/api/overclaw-config', { body: JSON.stringify({}) });
+    await deny('POST', '/api/vault/task-board/assign', { body: JSON.stringify({}) });
+    await deny('PUT', '/api/projects/1', { body: JSON.stringify({}) });
+    await deny('PATCH', '/api/overclaw-config', { body: JSON.stringify({}) });
+
+    const after = await (await fetch(base + '/api/themes/active')).json();
+    assert.equal(after.id, before.id);
+
+    // Logout still works (public POST/GET).
+    const out = await st('/logout', H);
+    assert.equal(out.status, 303);
+    assert.equal((await st('/api/feed', H)).status, 401);
+
+    // Log back in, then confirm an admin can still write the same route.
+    const again = await st('/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'qa-viewer', password: viewerPass }),
+    });
+    assert.equal(again.status, 200);
+
+    let adminLogin;
+    const aEnd = Date.now() + 15000;
+    while (Date.now() < aEnd) {
+      adminLogin = await st('/auth/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'qa-admin', password: adminPass }),
+      });
+      if (adminLogin.status === 200) break;
+      await new Promise(r => setTimeout(r, 150));
+    }
+    assert.equal(adminLogin.status, 200, child.log());
+    const adminCookie = adminLogin.headers.get('set-cookie').split(';')[0];
+    const write = await st('/api/themes/active', {
+      method: 'POST',
+      headers: { cookie: adminCookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'desert-camo' }),
+    });
+    assert.equal(write.status, 200, await write.text());
+    const set = await (await fetch(base + '/api/themes/active')).json();
+    assert.equal(set.id, 'desert-camo');
+    // Put the default back so this test does not leak a changed preference into other assertions on this server.
+    const reset = await st('/api/themes/active', {
+      method: 'POST',
+      headers: { cookie: adminCookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: before.id }),
+    });
+    assert.equal(reset.status, 200);
   } finally {
     child.kill();
     fs.rmSync(dir, { recursive: true, force: true });

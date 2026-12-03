@@ -111,7 +111,7 @@ npm run set-password -- <username>            # prompts twice, input hidden
 npm run set-password -- --delete <username>   # remove a login
 ```
 
-Only a bcrypt hash is stored, in the `users` table of `data/brain.db` (gitignored; `BRAIN_DB_PATH` overrides). Changing a password signs that user out everywhere. No restart is needed. `OVERCLAW_ADMIN_USER` / `OVERCLAW_ADMIN_PASS` in the environment still seed a first admin if that user does not exist yet; prefer the CLI so no password sits in a file.
+Only a bcrypt hash is stored, in the `users` table of `data/brain.db` (gitignored; `BRAIN_DB_PATH` overrides). Changing a password signs that user out everywhere. No restart is needed. `OVERCLAW_ADMIN_USER` / `OVERCLAW_ADMIN_PASS` in the environment still seed a first admin if that user does not exist yet; prefer the CLI so no password sits in a file. A read-only viewer can be seeded with `OVERCLAW_VIEWER_USER` plus a bcrypt hash in `OVERCLAW_VIEWER_PASSWORD_HASH` or a 0600 file named by `OVERCLAW_VIEWER_PASSWORD_HASH_FILE` (never a plaintext password). Viewers may GET every page and read API, and may preview a theme with `?theme=` or localStorage. POST, PUT, PATCH and DELETE return 403, including changing the saved site default theme.
 
 Sessions: `brain_session` cookie, `HttpOnly`, `SameSite=Lax`, `Secure` when the request came over HTTPS (directly or through a loopback proxy such as Tailscale Serve that sends `X-Forwarded-Proto: https`), 30 days. Failed logins are rate limited (8 per 15 minutes per IP and per username). Sign out from the sidebar or `GET /logout`. After login you land on the page you asked for (same-site paths only).
 
@@ -235,7 +235,8 @@ Environment variables, or a gitignored `config/overclaw.json` (see `config/overc
 | `BRAIN_DB_PATH` | `data/brain.db` | BrainStore SQLite file |
 | `VAULT_PATH` | `~/my-vault` | On-disk vault used for heartbeat scanning and import |
 | `MCP_API_KEY` | *(none)* | Shared Bearer / `X-Api-Key` secret for Brain, MCP, and agent REST routes |
-| `OVERCLAW_ADMIN_USER` / `OVERCLAW_ADMIN_PASS` | *(none)* | If both are set and no user exists yet, seed a browser admin account |
+| `OVERCLAW_ADMIN_USER` / `OVERCLAW_ADMIN_PASS` | *(none)* | If both are set and that user does not exist yet, seed a browser admin account |
+| `OVERCLAW_VIEWER_USER` / `OVERCLAW_VIEWER_PASSWORD_HASH` or `OVERCLAW_VIEWER_PASSWORD_HASH_FILE` | *(none)* | If the username and a bcrypt hash are set, and that user does not exist yet, seed a read-only viewer login. Never put a password in the environment |
 | `OPENCLAW_GATEWAY_URL` | `ws://127.0.0.1:18789` | Optional OpenClaw gateway WebSocket |
 | `OPENCLAW_API_TOKEN` | *(none)* | Optional OpenClaw gateway token |
 
