@@ -735,11 +735,61 @@
       const brainAct = {};
       (data.brainActivity || []).forEach(b => { brainAct[b.agent.toLowerCase()] = b; });
 
-      // Derive heartbeat dir key(s) from vault registry row machine/type fields
+      // Derive heartbeat dir key(s) from the registry heartbeats cell, or platform/machine + rules
+      function parseHeartbeatFolder(raw) {
+        let s = String(raw == null ? '' : raw).trim();
+        if (!s || s.length > 200) return null;
+        const wrap = ['`', "'", '"', '*'];
+        let changed = true;
+        while (changed) {
+          changed = false;
+          for (let i = 0; i < wrap.length; i++) {
+            const ch = wrap[i];
+            if (s.length >= 2 && s.startsWith(ch) && s.endsWith(ch)) {
+              s = s.slice(1, -1).trim();
+              changed = true;
+            }
+          }
+        }
+        s = s.replace(/\\/g, '/');
+        for (let i = 0; i < s.length; i++) {
+          const c = s.charCodeAt(i);
+          if (c === 32 || c === 9 || c === 10 || c === 13 || c === 44 || c === 59) {
+            s = s.slice(0, i);
+            break;
+          }
+        }
+        while (s.endsWith('/')) s = s.slice(0, -1);
+        const lower = s.toLowerCase();
+        const prefixes = ['08 - qa-and-monitoring/heartbeats/', 'heartbeats/'];
+        for (let i = 0; i < prefixes.length; i++) {
+          if (lower.startsWith(prefixes[i])) {
+            s = s.slice(prefixes[i].length);
+            break;
+          }
+        }
+        while (s.startsWith('/')) s = s.slice(1);
+        if (!s || s.length > 120) return null;
+        const compact = s.toLowerCase();
+        if (compact === 'n/a' || compact === 'na' || compact === 'none' || compact === '-') return null;
+        const parts = s.split('/');
+        for (let p = 0; p < parts.length; p++) {
+          const part = parts[p];
+          if (!part) return null;
+          for (let i = 0; i < part.length; i++) {
+            const c = part.charCodeAt(i);
+            const ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 46 || c === 95;
+            if (!ok) return null;
+          }
+        }
+        return s;
+      }
       function deriveHeartbeatKeys(reg) {
+        const fromCol = parseHeartbeatFolder(reg && (reg.heartbeats || reg.heartbeat));
+        if (fromCol) return [fromCol];
         const nick = (reg.nickname || reg.agent || '').trim();
         const nickLc = nick.toLowerCase();
-        const mach = (reg.machine || '').toLowerCase();
+        const mach = String(reg.machine || reg.platform || reg.host || '').toLowerCase();
         const type = (reg.type || '').toLowerCase();
         const rules = window.__OC_HEARTBEAT_RULES__ || [];
         const fold = function (s) { return String(s || '').toLowerCase().replace(/[-_]/g, ' '); };
@@ -810,8 +860,8 @@
         ).length;
         const reg  = regs.find(r => (r.nickname || r.agent || '').toLowerCase().includes(ag.name.toLowerCase())) || {};
         const role = (reg.primary_role || reg.role || '').replace(/\s—\s.*/, '').trim();
-        const mach = reg.machine || ag.keys[0];
-        const type = reg.type || 'AI Agent';
+        const mach = reg.machine || reg.platform || ag.keys[0];
+        const type = reg.type || reg.official_title || 'AI Agent';
 
         //  -  Brain connectivity globe  - 
         const act    = brainAct[ag.name.toLowerCase()] || null;

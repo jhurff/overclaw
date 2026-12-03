@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { canonicalAgent, agentKey, deriveHeartbeatKeys, buildHeartbeatHistory } = require('../lib/agents');
+const { canonicalAgent, agentKey, deriveHeartbeatKeys, buildHeartbeatHistory, parseHeartbeatFolder } = require('../lib/agents');
 const BrainStore = require('../lib/BrainStore');
 const feed = require('../lib/feed');
 
@@ -103,13 +103,34 @@ test('heartbeat keys use a per-agent folder when a shared-host rule has no nickn
     deriveHeartbeatKeys({ nickname: 'agent-d', machine: 'Host-1', type: 'Cursor', status: 'Active' }, rules),
     ['Host-1/Cursor']
   );
+  // Live registry rows use `platform` and a `heartbeats` folder cell, not `machine`/`type`.
+  assert.deepEqual(
+    deriveHeartbeatKeys({ nickname: 'agent-a', platform: 'Grok Bot', status: 'Active' }, rules),
+    ['Grok-Bot/agent-a']
+  );
+  assert.deepEqual(
+    deriveHeartbeatKeys({ nickname: 'agent-a', platform: 'Grok Bot', heartbeats: '`Heartbeats/Grok-Bot/agent-a/`', status: 'Active' }, rules),
+    ['Grok-Bot/agent-a']
+  );
+  assert.deepEqual(
+    deriveHeartbeatKeys({ nickname: 'agent-e', platform: 'Other Host', heartbeats: '`Heartbeats/Codex/`', status: 'Active' }, rules),
+    ['Codex']
+  );
+});
+
+test('parseHeartbeatFolder reads a registry heartbeats cell', () => {
+  assert.equal(parseHeartbeatFolder('`Heartbeats/Grok-Bot/agent-a/`'), 'Grok-Bot/agent-a');
+  assert.equal(parseHeartbeatFolder('Heartbeats/Host-1/Cursor/'), 'Host-1/Cursor');
+  assert.equal(parseHeartbeatFolder('`Heartbeats/Codex/`'), 'Codex');
+  assert.equal(parseHeartbeatFolder(''), null);
+  assert.equal(parseHeartbeatFolder('n/a'), null);
 });
 
 test('heartbeat history is built from the registry and drops inactive agents', () => {
   const registry = [
-    { nickname: 'agent-a', machine: 'Grok Bot', type: 'Grok Bot', status: 'Active' },
-    { nickname: 'agent-b', machine: 'Grok Bot', type: 'Grok Bot', status: 'Active' },
-    { nickname: 'agent-c', machine: 'Grok Bot', type: 'Grok Bot', status: 'Decommissioned' },
+    { nickname: 'agent-a', platform: 'Grok Bot', heartbeats: '`Heartbeats/Grok-Bot/agent-a/`', status: 'Active' },
+    { nickname: 'agent-b', platform: 'Grok Bot', heartbeats: '`Heartbeats/Grok-Bot/agent-b/`', status: 'Active' },
+    { nickname: 'agent-c', platform: 'Grok Bot', heartbeats: '`Heartbeats/Grok-Bot/agent-c/`', status: 'Decommissioned' },
   ];
   const rules = [
     { match: { machineIncludes: ['grok bot'], typeIncludes: ['grok'] }, keys: ['Grok-Bot/agent-a', 'Grok-Bot'] },
@@ -127,4 +148,10 @@ test('heartbeat history is built from the registry and drops inactive agents', (
   assert.equal(history['agent-a'].counts[history['agent-a'].counts.length - 1], 2);
   assert.equal(history['agent-b'].counts.reduce((a, b) => a + b, 0), 1);
   assert.ok(!history['agent-c']);
+  const withGlyph = buildHeartbeatHistory(
+    [{ nickname: 'agent-a', platform: 'Grok Bot', heartbeats: '`Heartbeats/Grok-Bot/agent-a/`', status: 'x Active' }],
+    heartbeats,
+    { days: 3, rules, now }
+  );
+  assert.ok(withGlyph['agent-a']);
 });
