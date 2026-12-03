@@ -62,7 +62,7 @@ test('built-in packs define every token and Matrix is the default', () => {
   assert.equal(active.fallback, false);
   assert.equal(active.builtin, true);
   const ids = store.list().map(t => t.id);
-  const builtins = ['desert-camo', 'galactic', 'matrix', 'neutral', 'usa'];
+  const builtins = ['desert-camo', 'galactic', 'highland', 'matrix', 'neutral', 'steam-railway', 'usa'];
   assert.deepEqual(ids.filter(id => builtins.includes(id)).sort(), builtins);
   for (const id of builtins) {
     const pack = store.get(id);
@@ -116,6 +116,8 @@ test('built-in packs cannot be removed', () => {
   assert.throws(() => store.remove('usa'), (err) => err.status === 403);
   assert.throws(() => store.remove('desert-camo'), (err) => err.status === 403);
   assert.throws(() => store.remove('galactic'), (err) => err.status === 403);
+  assert.throws(() => store.remove('steam-railway'), (err) => err.status === 403);
+  assert.throws(() => store.remove('highland'), (err) => err.status === 403);
 });
 
 test('sample pack file validates and can be imported, then removed', () => {
@@ -381,6 +383,67 @@ test('a galactic query previews the pack without changing the saved default', ()
   assert.equal(store.getActive().id, 'matrix');
 });
 
+
+test('Steam Railway is a free built-in pack and is not the default', () => {
+  const { store } = tempStore();
+  const pack = store.get('steam-railway');
+  assert.equal(pack.builtin, true);
+  assert.equal(pack.active, false);
+  assert.equal(store.getActive().id, 'matrix');
+  assert.equal(pack.fonts.stylesheet, '');
+  assert.equal(/url\s*\(/i.test(pack.css), false);
+  const missing = THEME_TOKEN_KEYS.filter(key => !pack.tokens[key]);
+  assert.deepEqual(missing, []);
+  assert.match(pack.tokens['--oc-bg'], /^#1A1712$/i);
+  assert.match(pack.tokens['--oc-accent'], /^#C9A14A$/i);
+  assert.match(pack.description, /free/i);
+  assert.match(pack.css, /letter-spacing:\s*0\.14em/);
+  assert.match(pack.css, /box-shadow/);
+  assert.match(pack.css, /prefers-reduced-motion/);
+  assert.equal(store.reset().id, 'matrix');
+  assert.equal(store.getActive().id, 'matrix');
+});
+
+test('a steam-railway query previews the pack without changing the saved default', () => {
+  const { resolveRequestTheme } = require('../lib/themePacks');
+  const { store } = tempStore();
+  const preview = resolveRequestTheme(store, 'steam-railway');
+  assert.equal(preview.pack.id, 'steam-railway');
+  assert.equal(preview.preview, true);
+  assert.equal(preview.defaultId, 'matrix');
+  assert.equal(store.getActive().id, 'matrix');
+});
+
+test('Highland is a free built-in pack and is not the default', () => {
+  const { store } = tempStore();
+  const pack = store.get('highland');
+  assert.equal(pack.builtin, true);
+  assert.equal(pack.active, false);
+  assert.equal(store.getActive().id, 'matrix');
+  assert.equal(pack.fonts.stylesheet, '');
+  assert.equal(/url\s*\(/i.test(pack.css), false);
+  const missing = THEME_TOKEN_KEYS.filter(key => !pack.tokens[key]);
+  assert.deepEqual(missing, []);
+  assert.match(pack.tokens['--oc-bg'], /^#1C1E1A$/i);
+  assert.match(pack.tokens['--oc-accent'], /^#8B4A3A$/i);
+  assert.match(pack.description, /free/i);
+  assert.match(pack.css, /repeating-linear-gradient/);
+  assert.match(pack.css, /text-shadow/);
+  assert.match(pack.css, /prefers-reduced-motion/);
+  assert.equal(store.reset().id, 'matrix');
+  assert.equal(store.getActive().id, 'matrix');
+});
+
+test('a highland query previews the pack without changing the saved default', () => {
+  const { resolveRequestTheme } = require('../lib/themePacks');
+  const { store } = tempStore();
+  const preview = resolveRequestTheme(store, 'highland');
+  assert.equal(preview.pack.id, 'highland');
+  assert.equal(preview.preview, true);
+  assert.equal(preview.defaultId, 'matrix');
+  assert.equal(store.getActive().id, 'matrix');
+});
+
 const {
   contrast, parseColor, composite, AA_TEXT, AA_UI,
 } = require('../lib/contrast');
@@ -405,7 +468,7 @@ const TEXT_SURFACES = [
 const STATUS_KEYS = ['inbox', 'progress', 'blocked', 'done', 'scheduled'];
 const SEMANTIC_KEYS = ['success', 'warning', 'danger', 'info'];
 // Packs whose named color/text token pairs were raised in the contrast fix.
-const NAMED_PAIR_PACKS = new Set(['desert-camo', 'galactic']);
+const NAMED_PAIR_PACKS = new Set(['desert-camo', 'galactic', 'steam-railway', 'highland']);
 
 function failList(lines) {
   return lines.join('\n');
@@ -424,7 +487,7 @@ test('contrast helper follows WCAG 2 relative luminance', () => {
 test('every built-in theme pack meets WCAG AA on text and badge token pairs', () => {
   const { store } = tempStore();
   const packs = store.list().filter(p => p.builtin);
-  assert.ok(packs.length >= 5, 'expected the built-in packs to be present');
+  assert.ok(packs.length >= 7, 'expected the built-in packs to be present');
   const failures = [];
 
   for (const pack of packs) {
