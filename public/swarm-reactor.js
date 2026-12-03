@@ -37,6 +37,13 @@
 
   /* ── helpers ─────────────────────────────────────────────── */
   function norm(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  /* Display name: drop wiki-link markup such as [[#name]] or [[page|name]]. */
+  function cleanName(s) {
+    var t = String(s == null ? '' : s).trim();
+    var m = /^\[\[([^\]]*)\]\]$/.exec(t);
+    if (m) t = m[1].split('|').pop();
+    return t.replace(/^[#@]+/, '').trim();
+  }
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -204,12 +211,12 @@
     var n = nodeMap[key];
     if (!n) {
       n = nodeMap[key] = {
-        key: key, name: name || key, colorRaw: color || '', color: null, working: false,
+        key: key, name: cleanName(name) || key, colorRaw: color || '', color: null, working: false,
         angle: 0, target: 0, flash: 0, sat: Math.random() * TAU, transient: true, fresh: true,
       };
       nodes.push(n);
     }
-    if (name) n.name = name;
+    if (name && cleanName(name)) n.name = cleanName(name);
     if (color && color !== n.colorRaw) { n.colorRaw = color; n.color = null; }
     if (!n.color) n.color = resolveColor(n.colorRaw || 'var(--oc-accent)', '#ff9a3c');
     return n;
