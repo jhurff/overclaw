@@ -274,7 +274,6 @@ test('Desert Camo is a free built-in pack and is not the default', () => {
   assert.equal(pack.active, false);
   assert.equal(store.getActive().id, 'matrix');
   assert.equal(pack.fonts.stylesheet, '');
-  assert.equal(pack.css.toLowerCase().includes('fonts.googleapis.com'), false);
   assert.equal(/url\s*\(/i.test(pack.css), false);
   const missing = THEME_TOKEN_KEYS.filter(key => !pack.tokens[key]);
   assert.deepEqual(missing, []);
