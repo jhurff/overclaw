@@ -2722,7 +2722,18 @@ function parseCookies(str) {
 // ---------------------------------------------------------------------------
 const bcrypt = require('bcrypt');
 
-app.post('/auth/login', auth.login);
+// Coarse per-IP cap on top of the per-IP and per-username limiter in lib/auth.js.
+const loginRateLimit = require('express-rate-limit').rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: (req, res) => {
+    if (req.is('application/x-www-form-urlencoded')) return res.redirect(303, '/login?error=Too%20many%20attempts.%20Try%20again%20later');
+    return res.status(429).json({ error: 'Too many attempts. Try again later' });
+  },
+});
+app.post('/auth/login', loginRateLimit, auth.login);
 app.post('/auth/logout', auth.logout);
 
 app.get('/auth/me', brainAuth, (req, res) => {
