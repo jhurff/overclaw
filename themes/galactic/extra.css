@@ -46,19 +46,15 @@ html, body, .lg-page {
 .ac-name,
 .lf-agent {
   font-family: var(--oc-font-display);
-  letter-spacing: 0.12em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 .oc-header .main-title,
 .lg-logo {
-  text-shadow: 0 0 10px rgba(60, 224, 255, 0.35);
+  text-shadow: 0 0 8px rgba(60, 224, 255, 0.22);
 }
 .oc-header {
-  border-bottom: 1px solid var(--oc-accent-soft);
-  box-shadow: 0 1px 0 var(--oc-stripe);
-}
-.lg-btn, .tl-mode.is-replay, .rx-replaying .rx-state, .tl-btn[aria-pressed="true"] {
-  box-shadow: 0 0 12px rgba(60, 224, 255, 0.28);
+  border-bottom: 1px solid var(--oc-border);
 }
 .tl-mode.is-live {
   color: var(--oc-success-text);
