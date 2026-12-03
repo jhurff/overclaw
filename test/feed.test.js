@@ -1,0 +1,169 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const BrainStore = require('../lib/BrainStore');
+const feed = require('../lib/feed');
+
+function tmpStore() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-feed-'));
+  return { dir, store: new BrainStore(path.join(dir, 'brain.db')) };
+}
+
+// Mirror what the REST route does: write the doc, then log the activity.
+function restWrite(store, agent, docPath, content, changeNote) {
+  store.putDoc(docPath, content, { updatedBy: agent, changeNote });
+  store.logActivity(agent, 'write', docPath);
+}
+
+test('one write shows once and carries its version', () => {
+  const { dir, store } = tmpStore();
+  try {
+    restWrite(store, 'agent-a', '05 - Research/Example Note.md', '# One\n', 'first');
+    restWrite(store, 'agent-a', '05 - Research/Example Note.md', '# One\n\nmore\n', 'second');
+    const writes = feed.collectEvents(store).filter(e => e.type === 'brain_write');
+    assert.equal(writes.length, 2);
+    assert.deepEqual(writes.map(e => e.version).sort(), [1, 3]); // matches the version putDoc returns
+    assert.ok(writes.every(e => e.agent === 'agent-a' && e.verb === 'write'));
+    assert.equal(writes[0].target, 'Example Note');
+    assert.equal(new Set(writes.map(e => e.id)).size, 2);
+  } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('writes without an activity row still appear (internal task and heartbeat writes)', () => {
+  const { dir, store } = tmpStore();
+  try {
+    store.putDoc('05 - Research/Quiet Note.md', '# Quiet\n', { updatedBy: 'agent-b' });
+    const evs = feed.collectEvents(store);
+    assert.equal(evs.length, 1);
+    assert.equal(evs[0].type, 'brain_write');
+    assert.equal(evs[0].agent, 'agent-b');
+  } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('task note appends become task_update events with the right action', () => {
+  const { dir, store } = tmpStore();
+  try {
+    const doc = '03 - Agents/Coordination/Tasks/TASK-EXAMPLE-1.md';
+    store.putDoc(doc, '---\ntitle: Example task\n---\n# TASK-EXAMPLE-1\n', { updatedBy: 'agent-a' });
+    let c = store.getDoc(doc).content;
+    store.putDoc(doc, c.trimEnd() + '\n\n## \ud83d\ude80 Claimed\n\n**Agent:** agent-a  \n**Date:** 2026-01-01\n', { updatedBy: 'agent-a' });
+    c = store.getDoc(doc).content;
+    store.putDoc(doc, c.trimEnd() + '\n\n## \u2705 Completed\n\n**Agent:** agent-a  \n\n**Output:** shipped the example\n', { updatedBy: 'agent-a' });
+    // The board rewrite that comes with a completion folds into the task event.
+    store.putDoc(feed.TASK_BOARD, '# Board\n', { updatedBy: 'agent-a' });
+    store.putDoc(feed.TASK_BOARD, '# Board\n\nmoved\n', { updatedBy: 'agent-a' });
+
+    const tasks = feed.collectEvents(store).filter(e => e.type === 'task_update');
+    const actions = tasks.map(e => e.action).sort();
+    assert.deepEqual(actions, ['claimed', 'completed', 'created']);
+    const done = tasks.find(e => e.action === 'completed');
+    assert.equal(done.verb, 'task');
+    assert.equal(done.target, 'TASK-EXAMPLE-1');
+    assert.match(done.summary, /Example task/);
+    assert.match(done.summary, /shipped the example/);
+    assert.equal(tasks.some(e => e.target === 'TASK BOARD'), false);
+  } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a Task Board write with no task note stays visible as a move', () => {
+  const { dir, store } = tmpStore();
+  try {
+    store.putDoc(feed.TASK_BOARD, '# Board\n', { updatedBy: 'agent-a' });
+    store.putDoc(feed.TASK_BOARD, '# Board\n\nrow\n', { updatedBy: 'agent-a' });
+    const tasks = feed.collectEvents(store).filter(e => e.type === 'task_update');
+    assert.ok(tasks.length >= 1);
+    assert.ok(tasks.every(e => e.action === 'moved' || e.action === 'created'));
+  } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('heartbeats are check-ins, attention files are alerts, and neither doubles as a write', () => {
+  const { dir, store } = tmpStore();
+  try {
+    const hb = '08 - QA-and-Monitoring/Heartbeats/Machine-1/Sub-A/2026-01-01-09-00-nightly-check.md';
+    store.putDoc(hb, '---\nstatus: success\nerrors: none\n---\nok\n', { updatedBy: 'agent-a' });
+    store.putDoc('08 - QA-and-Monitoring/Heartbeats/Machine-1/Sub-A/NEEDS-ATTENTION-2026-01-01-09-05-nightly-check.md',
+      '---\nstatus: fail\n---\nbroken\n', { updatedBy: 'agent-a' });
+    const evs = feed.collectEvents(store);
+    assert.equal(evs.filter(e => e.type === 'brain_write').length, 0);
+    const beat = evs.find(e => e.type === 'heartbeat');
+    assert.equal(beat.verb, 'check-in');
+    assert.equal(beat.agent, 'sub-a');
+    assert.equal(beat.ok, true);
+    assert.match(beat.summary, /success/);
+    const alert = evs.find(e => e.type === 'alert');
+    assert.equal(alert.action, 'raised');
+    assert.equal(alert.verb, 'alert');
+  } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a failed heartbeat status is flagged not ok', () => {
+  const { dir, store } = tmpStore();
+  try {
+    store.putDoc('08 - QA-and-Monitoring/Heartbeats/Machine-2/2026-01-01-10-00-sync.md',
+      '---\nstatus: failed\n---\nx\n', { updatedBy: 'agent-b' });
+    const beat = feed.collectEvents(store).find(e => e.type === 'heartbeat');
+    assert.equal(beat.ok, false);
+    assert.equal(beat.agent, 'machine2');
+  } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('reads stay in the stream and count toward active agents', () => {
+  const { dir, store } = tmpStore();
+  try {
+    store.logActivity('agent-a', 'read', '05 - Research/Example.md');
+    store.logActivity('agent-b', 'search', null);
+    store.logActivity('agent-c', 'list', '05 - Research');
+    const res = feed.buildFeed(store, { limit: 50 });
+    assert.deepEqual(res.events.map(e => e.type).sort(), ['brain_list', 'brain_read', 'brain_search']);
+    assert.equal(res.stats.agentsActive, 3);
+    assert.equal(res.stats.events15m, 3);
+    assert.equal(res.stats.events60m, 3);
+    assert.equal(res.stats.sparkline.length, 30);
+    assert.equal(res.stats.sparkline[29], 3);
+    assert.equal(res.stats.agents['agent-a'].lastWork.verb, 'read');
+    assert.ok(feed.NOISE_TYPES.includes('brain_read'));
+  } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('heartbeats do not make an agent active', () => {
+  const { stats } = (() => {
+    const events = [{ id: 'x', ts: Date.now() - 1000, type: 'heartbeat', agent: 'agent-a', verb: 'check-in', action: null, target: 'T', summary: 's' }];
+    return { stats: feed.computeStats(events) };
+  })();
+  assert.equal(stats.agentsActive, 0);
+  assert.equal(stats.events15m, 1);
+  assert.equal(stats.agents['agent-a'].lastWork, null);
+  assert.equal(stats.agents['agent-a'].last.verb, 'check-in');
+});
+
+test('since returns only newer events, newest first, and filters apply', () => {
+  const { dir, store } = tmpStore();
+  try {
+    store.logActivity('agent-a', 'read', 'a.md');
+    const cutoff = Date.now() + 5;
+    const wait = Date.now() + 15;
+    while (Date.now() < wait) { /* spin so the next row has a later timestamp */ }
+    store.logActivity('agent-b', 'read', 'b.md');
+    store.logActivity('agent-b', 'search', null);
+    const incr = feed.buildFeed(store, { since: cutoff });
+    assert.equal(incr.events.length, 2);
+    assert.ok(incr.events[0].ts >= incr.events[1].ts);
+    assert.ok(incr.events.every(e => e.agent === 'agent-b'));
+    const byAgent = feed.buildFeed(store, { agent: 'agent-a' });
+    assert.equal(byAgent.events.length, 1);
+    const byType = feed.buildFeed(store, { type: 'search' });
+    assert.equal(byType.events.length, 1);
+    // Stats still describe the whole last hour on an incremental poll.
+    assert.equal(incr.stats.events60m, 3);
+  } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('noteGist skips boilerplate lines', () => {
+  assert.equal(feed.noteGist('\n**Agent:** agent-a  \n**Date:** 2026-01-01\n\n**Output:** all done\n'), 'all done');
+  assert.equal(feed.taskActionFromHeading('## \ud83d\udd34 Blocked'), 'blocked');
+  assert.equal(feed.taskActionFromHeading('## \ud83d\udcdd Progress Note \u2014 now'), 'noted');
+});

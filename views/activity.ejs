@@ -46,6 +46,7 @@
     .ev-brain_read   { background:var(--oc-accent-soft); color:var(--oc-info-text); }
     .ev-brain_search { background:rgba(16,185,129,.1);  color:var(--oc-success-text); }
     .ev-brain_list   { background:rgba(75,85,99,.15);   color:var(--oc-text-muted); }
+    .ev-task_update  { background:rgba(255,154,60,.15); color:#ff9a3c; }
     .ev-doc_version  { background:rgba(245,158,11,.15); color:var(--oc-danger-text); }
     .ev-heartbeat    { background:rgba(52,211,153,.1);  color:var(--oc-success-text); }
     .ev-alert        { background:rgba(239,68,68,.15);  color:var(--oc-danger-text); }
@@ -88,11 +89,13 @@
           <!-- Type filter -->
           <select class="feed-filter" id="typeFilter" onchange="applyFilters()">
             <option value="">All event types</option>
+            <option value="task_update">&#128203; Task updates</option>
             <option value="brain_write">&#9999;&#65039; Brain writes</option>
+            <option value="heartbeat">&#128147; Check-ins</option>
+            <option value="alert">&#128680; Alerts</option>
             <option value="brain_read">&#128214; Brain reads</option>
             <option value="brain_search">&#128269; Brain searches</option>
-            <option value="doc_version">&#128196; Doc versions</option>
-            <option value="heartbeat">&#128147; Heartbeats</option>
+            <option value="brain_list">&#128194; Brain lists</option>
           </select>
 
           <!-- Agent filter -->
@@ -153,8 +156,8 @@
       brain_read:   '\uD83D\uDCD6 Read',
       brain_search: '\uD83D\uDD0D Search',
       brain_list:   '\uD83D\uDCC2 List',
-      doc_version:  '\uD83D\uDCC4 Doc ver',
-      heartbeat:    '\uD83D\uDC93 Heartbeat',
+      task_update:  '\uD83D\uDCCB Task',
+      heartbeat:    '\uD83D\uDC93 Check-in',
       mcp_connect:  '\uD83D\uDD0C MCP',
       alert:        '\uD83D\uDEA8 Alert',
     };
@@ -164,6 +167,12 @@
     let lastTs      = 0;
     let autoRefresh = null;
     let knownAgents = new Set();
+    const normKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    // /activity?agent=name&type=task_update opens with those filters applied.
+    const params = new URLSearchParams(location.search);
+    let pendingAgent = (params.get('agent') || '').trim();
+    const pendingType = (params.get('type') || '').trim();
+    if (pendingType) document.getElementById('typeFilter').value = pendingType;
 
     /* ── Load ────────────────────────────────────────────────────────── */
     async function loadFeed(highlight = false) {
@@ -194,7 +203,14 @@
 
     function populateAgentFilter() {
       const sel = document.getElementById('agentFilter');
-      const cur = sel.value;
+      let cur = sel.value;
+      if (pendingAgent) {
+        // Match the link's agent name to a feed agent key, ignoring case and punctuation.
+        const hit = [...knownAgents].find(a => normKey(a) === normKey(pendingAgent));
+        cur = hit || pendingAgent.toLowerCase();
+        if (!hit) knownAgents.add(cur);
+        pendingAgent = '';
+      }
       sel.innerHTML = '<option value="">All agents</option>';
       [...knownAgents].sort().forEach(a => {
         const m   = AGENT_META[a] || {};
@@ -214,7 +230,7 @@
 
       let vis = allEvents.filter(e => {
         if (typeQ  && !e.type.includes(typeQ))                     return false;
-        if (agentQ && e.agent !== agentQ)                          return false;
+        if (agentQ && normKey(e.agent) !== normKey(agentQ))        return false;
         if (textQ  && !( (e.summary||'').toLowerCase().includes(textQ) ||
                          (e.detail ||'').toLowerCase().includes(textQ) ||
                          (e.agent  ||'').toLowerCase().includes(textQ) )) return false;

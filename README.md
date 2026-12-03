@@ -106,6 +106,12 @@ curl -sS -X PUT \
 - `/brain/history?path=...` shows version history.
 - Legacy `/vault/doc?path=...` (and `/vault/edit`, `/vault/browse`, `/vault/graph`) redirect to `/brain`.
 - `/search?q=...` redirects to `/brain?q=...`.
+- `/swarm` (the home page) opens with a **Live Swarm Feed**: recent task updates, writes, check-ins and alerts, with counters for the last 15 minutes and hour, agents active now, and a small throughput chart. Raw reads and searches are hidden behind the Reads chip but still count toward activity. Agent cards show Working or Idle, the claimed task, or the last action. The panel polls every 5 seconds.
+- `/activity` is the full log. `/activity?agent=<name>&type=<type>` opens with those filters applied.
+
+### Feed API
+
+`GET /api/feed?limit=200&since=<epoch ms>&agent=&type=` returns `{ total, events, serverTime, stats }`. Events are newest first and have `id`, `ts`, `type` (`brain_write`, `brain_read`, `brain_search`, `brain_list`, `task_update`, `heartbeat`, `alert`), `agent`, `verb`, `action`, `target`, `summary`, `detail`, `ok`, `version`. A write that is logged both as activity and as a document version appears once. `since` returns only events at or after that time. `stats` has `events15m`, `events60m`, `agentsActive`, a 30-minute `sparkline`, and each agent's last action. Like the pages, this route is not behind the Brain login, so keep the server on a private network (see Network access).
 
 ### Network access
 

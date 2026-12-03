@@ -325,6 +325,7 @@
     .ac-sparkline-total { font-weight:700; font-size:0.7rem; }
     .ac-sparkline svg { overflow:visible; }
   </style>
+  <link rel="stylesheet" href="/swarm-feed.css?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>">
 </head>
 <body>
   <%- include('partials/app-header') %>
@@ -353,6 +354,9 @@
         <span><span class="ab-count" id="ab-count">0</span> active<span id="ab-pending-text" style="color:var(--oc-danger-text);font-weight:600"></span>  -  see Needs Attention below</span>
         <a href="#alerts-section">jump ↓</a>
       </div>
+
+      <!-- Live Swarm Feed (public/swarm-feed.js) -->
+      <div id="lf-root"></div>
 
       <!-- Task board stats (2×2 grid, each links to filtered board) -->
       <div class="sw-section">📋 Project Tasks</div>
@@ -462,6 +466,7 @@
           fetch('/api/instance').then(r => r.json()).catch(() => ({})),
         ]);
         window.__OC_INSTANCE__ = inst || {};
+        window.__OC_SUMMARY__ = data;
         window.__OC_HEARTBEAT_AGENTS__ = inst.heartbeatAgents || {};
         window.__OC_HEARTBEAT_RULES__ = inst.heartbeatKeyRules || [];
 
@@ -511,6 +516,7 @@
 
         /* agents + health */
         renderAgents(data, hbHistory);
+        if (window.OCFeed) window.OCFeed.refreshRoster();
 
         /* alerts */
         const alerts = data.alerts || [];
@@ -748,6 +754,7 @@
       ((data.heatmap && data.heatmap.agents) || []).forEach(a => {
         _HM_COLORS[a.name.toLowerCase()] = a.color;
       });
+      window.__OC_AGENT_COLORS__ = window.__OC_AGENT_COLORS__ || {};
       const _PALETTE = ['var(--oc-series-1)','var(--oc-series-2)','var(--oc-series-3)','var(--oc-series-4)','var(--oc-series-5)','var(--oc-series-6)','var(--oc-series-7)','var(--oc-series-8)'];
       // Build AGENTS dynamically  -  any active agent in the vault registry shows up automatically
       const AGENTS = regs
@@ -755,6 +762,7 @@
         .map((r, i) => {
           const name  = (r.nickname || r.agent || 'Agent').trim();
           const color = _HM_COLORS[name.toLowerCase()] || _PALETTE[i % _PALETTE.length];
+          window.__OC_AGENT_COLORS__[name.toLowerCase().replace(/[^a-z0-9]/g, '')] = color;
           return { name, color, keys: deriveHeartbeatKeys(r) };
         });
 
@@ -818,12 +826,14 @@
         }
         const globeIcon = `<span class="ac-brain-globe ${globeCls}" data-tip="${globeTip}" title="${globeTip}">🌐</span>`;
 
-        return `<div class="agent-card">
+        return `<div class="agent-card" data-agent="${ag.name.toLowerCase().replace(/[^a-z0-9]/g, '')}">
           <div class="ac-header">
             <span class="ac-name" style="color:${ag.color}">${ag.name}</span>
             ${globeIcon}
+            <span class="lf-state is-idle">Idle</span>
             <span class="hc-dot ${dotCls(date)}"></span>
           </div>
+          <div class="ac-live"></div>
           <div class="ac-type">${type} · ${mach}</div>
           ${role ? `<div class="ac-role">${role}</div>` : ''}
           <div class="ac-footer-row">
@@ -850,6 +860,7 @@
           '\u00b7 brain updated ' + new Date(d.last_updated).toLocaleTimeString();
     }).catch(()=>{});
   </script>
+  <script src="/swarm-feed.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
 <%- include('partials/chrome-end') %>
 </body>
 </html>
