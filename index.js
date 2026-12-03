@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const ClawBridge = require('./lib/ClawBridge'); // Import ClawBridge
 const swarmFeed = require('./lib/feed');
 const { buildHeartbeatHistory } = require('./lib/agents');
-const { createAuth } = require('./lib/auth');
+const { createAuth, seedViewerFromEnv } = require('./lib/auth');
 const ASSET_V = String(Date.now());
 const VaultReader = require('./lib/VaultReader'); // Vault integration
 const McpServer  = require('./lib/McpServer');   // MCP protocol server
@@ -80,7 +80,8 @@ try {
   vaultReader = null;
 }
 
-// Seed admin user from env if users table is empty
+// Seed admin user from env if that username does not exist yet.
+// Viewer seed takes a bcrypt hash only, never a password.
 if (brainStore) {
   const bcrypt = require('bcrypt');
   const adminUser = process.env.OVERCLAW_ADMIN_USER;
@@ -98,6 +99,12 @@ if (brainStore) {
         console.log(`BrainStore: seeded admin user '${adminUser}'`);
       }).catch(() => {});
     }
+  }
+  const viewerSeed = seedViewerFromEnv(brainStore);
+  if (viewerSeed.reason === 'created') {
+    console.log('BrainStore: seeded viewer user');
+  } else if (viewerSeed.reason === 'bad-hash' || viewerSeed.reason === 'bad-username' || viewerSeed.reason === 'hash-file' || viewerSeed.reason === 'store') {
+    console.warn('BrainStore: viewer was not seeded (' + viewerSeed.reason + ')');
   }
 }
 
