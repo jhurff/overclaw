@@ -742,15 +742,16 @@
         const mach = (reg.machine || '').toLowerCase();
         const type = (reg.type || '').toLowerCase();
         const rules = window.__OC_HEARTBEAT_RULES__ || [];
-        const shared = mach.includes('grok bot') || type.includes('grok');
+        const fold = function (s) { return String(s || '').toLowerCase().replace(/[-_]/g, ' '); };
+        const shared = fold(mach + ' ' + type).includes('grok bot');
         const ownKey = shared ? ('Grok-Bot/' + (nick || 'unknown')) : (nick || 'unknown');
         for (const rule of rules) {
           const m = rule.match || {};
           if (m.requireNickname && nickLc !== String(m.requireNickname).toLowerCase()) continue;
           const checks = [];
           if (Array.isArray(m.nicknameIn)) checks.push(m.nicknameIn.map(s => String(s).toLowerCase()).includes(nickLc));
-          if (Array.isArray(m.machineIncludes)) checks.push(m.machineIncludes.some(s => mach.includes(String(s).toLowerCase())));
-          if (Array.isArray(m.typeIncludes)) checks.push(m.typeIncludes.some(s => type.includes(String(s).toLowerCase())));
+          if (Array.isArray(m.machineIncludes)) checks.push(m.machineIncludes.some(s => fold(mach).includes(fold(s))));
+          if (Array.isArray(m.typeIncludes)) checks.push(m.typeIncludes.some(s => fold(type).includes(fold(s))));
           if (m.nickname) checks.push(nickLc === String(m.nickname).toLowerCase());
           const ok = checks.length ? (rule.requireAll ? checks.every(Boolean) : checks.some(Boolean)) : !!m.requireNickname;
           if (!ok) continue;

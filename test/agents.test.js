@@ -87,7 +87,12 @@ test('heartbeat keys use a per-agent folder when a shared-host rule has no nickn
     { match: { typeIncludes: ['cursor'] }, keys: ['Host-1/Cursor'] },
   ];
   assert.deepEqual(
-    deriveHeartbeatKeys({ nickname: 'agent-a', machine: 'Grok Bot', type: 'Grok Bot', status: 'Active' }, rules),
+    deriveHeartbeatKeys({ nickname: 'agent-a', machine: 'Grok-Bot', type: 'Grok Bot', status: 'Active' }, rules),
+    ['Grok-Bot/agent-a']
+  );
+  // Registry machine names are often hyphenated (Grok-Bot).
+  assert.deepEqual(
+    deriveHeartbeatKeys({ nickname: 'agent-a', machine: 'Grok-Bot', type: 'Grok Bot', status: 'Active' }, rules),
     ['Grok-Bot/agent-a']
   );
   assert.deepEqual(
