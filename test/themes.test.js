@@ -380,3 +380,105 @@ test('a galactic query previews the pack without changing the saved default', ()
   assert.equal(preview.defaultId, 'matrix');
   assert.equal(store.getActive().id, 'matrix');
 });
+
+const {
+  contrast, parseColor, composite, AA_TEXT, AA_UI,
+} = require('../lib/contrast');
+
+const TEXT_KEYS = [
+  '--oc-text',
+  '--oc-text-heading',
+  '--oc-text-muted',
+  '--oc-text-faint',
+  '--oc-text-link',
+  '--oc-accent-text',
+];
+const TEXT_SURFACES = [
+  '--oc-bg',
+  '--oc-bg-elevated',
+  '--oc-bg-sunken',
+  '--oc-bg-card',
+  '--oc-bg-input',
+  '--oc-bg-code',
+  '--oc-bg-sidebar',
+];
+const STATUS_KEYS = ['inbox', 'progress', 'blocked', 'done', 'scheduled'];
+const SEMANTIC_KEYS = ['success', 'warning', 'danger', 'info'];
+// Packs whose named color/text token pairs were raised in the contrast fix.
+const NAMED_PAIR_PACKS = new Set(['desert-camo', 'galactic']);
+
+function failList(lines) {
+  return lines.join('\n');
+}
+
+test('contrast helper follows WCAG 2 relative luminance', () => {
+  assert.equal(contrast('#000000', '#ffffff').toFixed(2), '21.00');
+  assert.ok(contrast('#9A8B6E', '#3C3528') < AA_TEXT);
+  assert.ok(contrast('#AA9D85', '#3C3528') >= AA_TEXT);
+  const soft = parseColor('rgba(122, 143, 62, 0.16)');
+  const card = parseColor('#3C3528');
+  const painted = composite(soft, card);
+  assert.ok(contrast('#DBE4B6', painted) >= AA_TEXT);
+});
+
+test('every built-in theme pack meets WCAG AA on text and badge token pairs', () => {
+  const { store } = tempStore();
+  const packs = store.list().filter(p => p.builtin);
+  assert.ok(packs.length >= 5, 'expected the built-in packs to be present');
+  const failures = [];
+
+  for (const pack of packs) {
+    const tok = pack.tokens;
+    const id = pack.id;
+
+    function need(fgName, bgName, min, label, fgValue, bgValue) {
+      const ratio = contrast(fgValue, bgValue);
+      if (ratio == null) {
+        failures.push(`${id}: could not parse ${label} (${fgName}=${fgValue}, ${bgName}=${bgValue})`);
+        return;
+      }
+      if (ratio + 1e-9 < min) {
+        failures.push(`${id}: ${label} ${fgName} on ${bgName} is ${ratio.toFixed(2)}:1, need ${min}:1`);
+      }
+    }
+
+    for (const fgName of TEXT_KEYS) {
+      for (const bgName of TEXT_SURFACES) {
+        need(fgName, bgName, AA_TEXT, 'text', tok[fgName], tok[bgName]);
+      }
+    }
+    need('--oc-text-header', '--oc-bg-header', AA_TEXT, 'text', tok['--oc-text-header'], tok['--oc-bg-header']);
+    need('--oc-text-on-accent', '--oc-accent', AA_TEXT, 'text', tok['--oc-text-on-accent'], tok['--oc-accent']);
+
+    function checkStatusFamily(prefix, key) {
+      const colorName = prefix === 'status' ? `--oc-status-${key}` : `--oc-${key}`;
+      const textName = colorName + '-text';
+      const softName = prefix === 'status' ? null : `--oc-${key}-soft`;
+      for (const bgName of ['--oc-bg', '--oc-bg-card', '--oc-bg-elevated']) {
+        need(textName, bgName, AA_TEXT, 'status text', tok[textName], tok[bgName]);
+        need(colorName, bgName, AA_UI, 'non-text', tok[colorName], tok[bgName]);
+        if (softName) {
+          const soft = parseColor(tok[softName]);
+          const surface = parseColor(tok[bgName]);
+          if (!soft || !surface) {
+            failures.push(`${id}: could not parse ${softName} over ${bgName}`);
+          } else {
+            const painted = composite(soft, surface);
+            const ratio = contrast(tok[textName], painted);
+            if (ratio == null || ratio + 1e-9 < AA_TEXT) {
+              failures.push(`${id}: badge ${textName} on ${softName} over ${bgName} is ${ratio == null ? 'n/a' : ratio.toFixed(2)}:1, need ${AA_TEXT}:1`);
+            }
+          }
+        }
+      }
+      if (NAMED_PAIR_PACKS.has(id)) {
+        need(textName, colorName, AA_UI, 'named pair', tok[textName], tok[colorName]);
+      }
+    }
+
+    for (const key of STATUS_KEYS) checkStatusFamily('status', key);
+    for (const key of SEMANTIC_KEYS) checkStatusFamily('semantic', key);
+  }
+
+  assert.equal(failures.length, 0, failList(failures));
+});

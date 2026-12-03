@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
-const { classify, safeNext, LoginLimiter } = require('../lib/auth');
+const { classify, safeNext, loginPath, sanitizeThemeId, LoginLimiter } = require('../lib/auth');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -37,6 +37,48 @@ test('safeNext only allows same-site paths', () => {
   assert.equal(safeNext('/login?next=/x'), '/swarm');
   assert.equal(safeNext(''), '/swarm');
 });
+
+const knownTheme = (id) => id === 'galactic' || id === 'desert-camo' || id === 'matrix';
+
+test('sanitizeThemeId only allows known pack ids', () => {
+  assert.equal(sanitizeThemeId('galactic', knownTheme), 'galactic');
+  assert.equal(sanitizeThemeId('Desert-Camo', knownTheme), 'desert-camo');
+  assert.equal(sanitizeThemeId('not-a-pack', knownTheme), '');
+  assert.equal(sanitizeThemeId('javascript:alert(1)', knownTheme), '');
+  assert.equal(sanitizeThemeId('//evil.example', knownTheme), '');
+  assert.equal(sanitizeThemeId('../matrix', knownTheme), '');
+  assert.equal(sanitizeThemeId('matrix%0d%0a', knownTheme), '');
+  assert.equal(sanitizeThemeId('x'.repeat(41), knownTheme), '');
+});
+
+test('safeNext keeps a valid theme query and drops an unsafe one', () => {
+  assert.equal(safeNext('/swarm?theme=galactic', knownTheme), '/swarm?theme=galactic');
+  assert.equal(safeNext('/swarm?foo=1&theme=desert-camo', knownTheme), '/swarm?foo=1&theme=desert-camo');
+  assert.equal(safeNext('/swarm?theme=not-a-pack', knownTheme), '/swarm');
+  assert.equal(safeNext('/swarm?theme=javascript:alert(1)', knownTheme), '/swarm');
+  assert.equal(safeNext('/activity?agent=agent-a&theme=//evil.example', knownTheme), '/activity?agent=agent-a');
+  assert.equal(safeNext('/swarm?theme=galactic%0d%0aSet-Cookie:x', knownTheme), '/swarm');
+});
+
+test('loginPath preserves theme on the interstitial and in next', () => {
+  assert.equal(
+    loginPath('/swarm?theme=galactic', null, null, knownTheme),
+    '/login?next=%2Fswarm%3Ftheme%3Dgalactic&theme=galactic',
+  );
+  assert.equal(
+    loginPath('/swarm', 'desert-camo', null, knownTheme),
+    '/login?next=%2Fswarm%3Ftheme%3Ddesert-camo&theme=desert-camo',
+  );
+  assert.equal(loginPath('/swarm', null, null, knownTheme), '/login?next=%2Fswarm');
+  assert.equal(loginPath('/swarm?theme=not-a-pack', 'not-a-pack', null, knownTheme), '/login?next=%2Fswarm');
+  assert.equal(loginPath('https://evil.example', 'galactic', null, knownTheme), '/login?next=%2Fswarm%3Ftheme%3Dgalactic&theme=galactic');
+  const failed = loginPath('/swarm?theme=galactic', null, { error: 'Invalid username or password' }, knownTheme);
+  assert.match(failed, /^\/login\?/);
+  assert.match(failed, /theme=galactic/);
+  assert.match(failed, /next=%2Fswarm%3Ftheme%3Dgalactic/);
+  assert.doesNotMatch(failed, /evil/);
+});
+
 
 test('LoginLimiter blocks after max failures and resets after the window', () => {
   let t = 0;
@@ -92,6 +134,23 @@ test('login gate: fails closed, set-password CLI, sessions, agent key, rate limi
     const locked = await st('/swarm', { headers: { accept: 'text/html' } });
     assert.equal(locked.status, 302);
     assert.equal(locked.headers.get('location'), '/login?next=%2Fswarm');
+
+    const preview = await st('/swarm?theme=galactic', { headers: { accept: 'text/html' } });
+    assert.equal(preview.status, 302);
+    assert.equal(preview.headers.get('location'), '/login?next=%2Fswarm%3Ftheme%3Dgalactic&theme=galactic');
+    const loginPreview = await fetch(base + preview.headers.get('location'));
+    assert.equal(loginPreview.status, 200);
+    const loginHtml = await loginPreview.text();
+    assert.match(loginHtml, /var serverId = "galactic"/);
+    assert.match(loginHtml, /name="theme-color"[^>]*content="#05060A"/);
+    assert.match(loginHtml, /name="next" value="\/swarm\?theme=galactic"/);
+
+    const badTheme = await st('/swarm?theme=javascript:alert(1)', { headers: { accept: 'text/html' } });
+    assert.equal(badTheme.status, 302);
+    assert.equal(badTheme.headers.get('location'), '/login?next=%2Fswarm');
+    const unknownTheme = await st('/swarm?theme=not-a-pack', { headers: { accept: 'text/html' } });
+    assert.equal(unknownTheme.status, 302);
+    assert.equal(unknownTheme.headers.get('location'), '/login?next=%2Fswarm');
     assert.equal((await st('/api/feed')).status, 401);
     assert.match(await (await fetch(base + '/login')).text(), /isn't configured yet/);
     const early = await st('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'agent-a', password: 'x' }) });
