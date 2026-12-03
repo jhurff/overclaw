@@ -6,6 +6,7 @@ const fs = require('fs').promises; // For async file operations
 const crypto = require('crypto');
 const ClawBridge = require('./lib/ClawBridge'); // Import ClawBridge
 const swarmFeed = require('./lib/feed');
+const { buildHeartbeatHistory } = require('./lib/agents');
 const { createAuth } = require('./lib/auth');
 const ASSET_V = String(Date.now());
 const VaultReader = require('./lib/VaultReader'); // Vault integration
@@ -1958,27 +1959,32 @@ app.get('/api/heartbeat-history', async (req, res) => {
     const days = Math.min(parseInt(req.query.days || '7', 10), 30);
     const heartbeats = await vaultReader.getHeartbeats({ limit: 1000 });
 
-    // Build list of last N calendar days, oldest first
-    const dayList = [];
-    for (let i = days - 1; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      dayList.push(d.toISOString().slice(0, 10));
-    }
-
-    // Agent → vault machine-key mapping (from gitignored instance config)
-    const agentDefs = instanceConfig.readInstanceConfig().heartbeatAgents || {};
-
-    const history = {};
-    for (const [name, keys] of Object.entries(agentDefs)) {
-      const agentHBs = heartbeats.filter(hb => {
-        const key = hb.subAgent ? `${hb.machine}/${hb.subAgent}` : hb.machine;
-        return keys.includes(key);
-      });
-      const counts = dayList.map(day =>
-        agentHBs.filter(hb => hb.date && hb.date.startsWith(day)).length
-      );
-      history[name] = { days: dayList, counts };
+    const rules = (instanceConfig.readInstanceConfig() || {}).heartbeatKeyRules || [];
+    let registry = [];
+    try { registry = await vaultReader.getAgentRegistry(); } catch {}
+    let history = buildHeartbeatHistory(registry, heartbeats, { days, rules, now: new Date() });
+    if (!Object.keys(history).length) {
+      // Fallback when the registry cannot be read: use the instance map if present.
+      const agentDefs = (instanceConfig.readInstanceConfig() || {}).heartbeatAgents || {};
+      const dayList = [];
+      for (let i = days - 1; i >= 0; i--) {
+        const d = new Date();
+        d.setDate(d.getDate() - i);
+        dayList.push(d.toISOString().slice(0, 10));
+      }
+      history = {};
+      for (const [name, keys] of Object.entries(agentDefs)) {
+        const keySet = new Set(keys || []);
+        const agentHBs = heartbeats.filter(hb => {
+          const key = hb.subAgent ? `${hb.machine}/${hb.subAgent}` : hb.machine;
+          return keySet.has(key);
+        });
+        history[name] = {
+          days: dayList,
+          counts: dayList.map(day => agentHBs.filter(hb => hb.date && String(hb.date).startsWith(day)).length),
+          keys,
+        };
+      }
     }
 
     res.json(history);

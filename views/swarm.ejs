@@ -737,23 +737,30 @@
 
       // Derive heartbeat dir key(s) from vault registry row machine/type fields
       function deriveHeartbeatKeys(reg) {
-        const nick = (reg.nickname || '').toLowerCase();
+        const nick = (reg.nickname || reg.agent || '').trim();
+        const nickLc = nick.toLowerCase();
         const mach = (reg.machine || '').toLowerCase();
         const type = (reg.type || '').toLowerCase();
         const rules = window.__OC_HEARTBEAT_RULES__ || [];
+        const shared = mach.includes('grok bot') || type.includes('grok');
+        const ownKey = shared ? ('Grok-Bot/' + (nick || 'unknown')) : (nick || 'unknown');
         for (const rule of rules) {
           const m = rule.match || {};
-          if (m.requireNickname && nick !== String(m.requireNickname).toLowerCase()) continue;
+          if (m.requireNickname && nickLc !== String(m.requireNickname).toLowerCase()) continue;
           const checks = [];
-          if (Array.isArray(m.nicknameIn)) checks.push(m.nicknameIn.map(s => String(s).toLowerCase()).includes(nick));
+          if (Array.isArray(m.nicknameIn)) checks.push(m.nicknameIn.map(s => String(s).toLowerCase()).includes(nickLc));
           if (Array.isArray(m.machineIncludes)) checks.push(m.machineIncludes.some(s => mach.includes(String(s).toLowerCase())));
           if (Array.isArray(m.typeIncludes)) checks.push(m.typeIncludes.some(s => type.includes(String(s).toLowerCase())));
-          if (m.nickname) checks.push(nick === String(m.nickname).toLowerCase());
-          if (!checks.length) continue;
-          const ok = rule.requireAll ? checks.every(Boolean) : checks.some(Boolean);
-          if (ok && Array.isArray(rule.keys) && rule.keys.length) return rule.keys;
+          if (m.nickname) checks.push(nickLc === String(m.nickname).toLowerCase());
+          const ok = checks.length ? (rule.requireAll ? checks.every(Boolean) : checks.some(Boolean)) : !!m.requireNickname;
+          if (!ok) continue;
+          const keys = (rule.keys || []).filter(Boolean);
+          if (!keys.length) continue;
+          const pinned = String(m.requireNickname || '').toLowerCase();
+          if (!pinned && keys.some(k => /^Grok-Bot(\/|$)/i.test(k))) return [ownKey];
+          return keys;
         }
-        return [reg.nickname || 'unknown'];
+        return [ownKey];
       }
       const _HM_COLORS = {};
       ((data.heatmap && data.heatmap.agents) || []).forEach(a => {
@@ -850,7 +857,7 @@
                   ? `<span style="font-size:0.67rem;font-weight:700;color:var(--oc-danger-text);">⏳ ${pendingCnt} pending verify</span>`
                   : '<span class="ac-clear">✓ clear</span>'}
           </div>
-          ${renderSparkline(hbHistory[ag.name], ag.color)}
+          ${renderSparkline(hbHistory[ag.name] || hbHistory[Object.keys(hbHistory).find(k => k.toLowerCase() === ag.name.toLowerCase())] || {}, ag.color)}
           <div class="ac-links">
             <a href="/vault/graph" class="ac-link">🕸️ Graph</a>
             <a href="/vault/doc?path=${encodeURIComponent('03 - Agents/Agent Registry.md')}" class="ac-link">📋 Registry</a>

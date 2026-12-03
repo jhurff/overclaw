@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { canonicalAgent, agentKey } = require('../lib/agents');
+const { canonicalAgent, agentKey, deriveHeartbeatKeys, buildHeartbeatHistory } = require('../lib/agents');
 const BrainStore = require('../lib/BrainStore');
 const feed = require('../lib/feed');
 
@@ -78,4 +78,48 @@ test('opening a store canonicalizes historical title-suffix rows and keeps the r
       assert.ok(evs.every(e => e.agent !== 'agent-a · software engineer'));
     } finally { store.close(); }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('heartbeat keys use a per-agent folder when a shared-host rule has no nickname pin', () => {
+  const rules = [
+    { match: { requireNickname: 'agent-b', machineIncludes: ['grok bot'], typeIncludes: ['grok'] }, keys: ['Grok-Bot/agent-b'] },
+    { match: { machineIncludes: ['grok bot'], typeIncludes: ['grok'] }, keys: ['Grok-Bot/agent-a', 'Grok-Bot'] },
+    { match: { typeIncludes: ['cursor'] }, keys: ['Host-1/Cursor'] },
+  ];
+  assert.deepEqual(
+    deriveHeartbeatKeys({ nickname: 'agent-a', machine: 'Grok Bot', type: 'Grok Bot', status: 'Active' }, rules),
+    ['Grok-Bot/agent-a']
+  );
+  assert.deepEqual(
+    deriveHeartbeatKeys({ nickname: 'agent-b', machine: 'Grok Bot', type: 'Grok Bot', status: 'Active' }, rules),
+    ['Grok-Bot/agent-b']
+  );
+  assert.deepEqual(
+    deriveHeartbeatKeys({ nickname: 'agent-d', machine: 'Host-1', type: 'Cursor', status: 'Active' }, rules),
+    ['Host-1/Cursor']
+  );
+});
+
+test('heartbeat history is built from the registry and drops inactive agents', () => {
+  const registry = [
+    { nickname: 'agent-a', machine: 'Grok Bot', type: 'Grok Bot', status: 'Active' },
+    { nickname: 'agent-b', machine: 'Grok Bot', type: 'Grok Bot', status: 'Active' },
+    { nickname: 'agent-c', machine: 'Grok Bot', type: 'Grok Bot', status: 'Decommissioned' },
+  ];
+  const rules = [
+    { match: { machineIncludes: ['grok bot'], typeIncludes: ['grok'] }, keys: ['Grok-Bot/agent-a', 'Grok-Bot'] },
+  ];
+  const now = new Date('2026-01-08T17:00:00Z');
+  const heartbeats = [
+    { machine: 'Grok-Bot', subAgent: 'agent-a', date: '2026-01-08T10:00:00' },
+    { machine: 'Grok-Bot', subAgent: 'agent-a', date: '2026-01-08T11:00:00' },
+    { machine: 'Grok-Bot', subAgent: 'agent-b', date: '2026-01-07T09:00:00' },
+    { machine: 'Grok-Bot', subAgent: 'agent-c', date: '2026-01-08T12:00:00' },
+  ];
+  const history = buildHeartbeatHistory(registry, heartbeats, { days: 3, rules, now });
+  assert.deepEqual(Object.keys(history).sort(), ['agent-a', 'agent-b']);
+  assert.deepEqual(history['agent-a'].keys, ['Grok-Bot/agent-a']);
+  assert.equal(history['agent-a'].counts[history['agent-a'].counts.length - 1], 2);
+  assert.equal(history['agent-b'].counts.reduce((a, b) => a + b, 0), 1);
+  assert.ok(!history['agent-c']);
 });
