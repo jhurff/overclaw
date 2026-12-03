@@ -69,6 +69,24 @@ test('task note appends become task_update events with the right action', () => 
   } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('plain appends and rewrites of a task note still say what changed', () => {
+  const { dir, store } = tmpStore();
+  try {
+    const doc = '03 - Agents/Coordination/Tasks/TASK-EXAMPLE-2.md';
+    store.putDoc(doc, '---\ntitle: Second task\nstatus: in_progress\n---\n# TASK-EXAMPLE-2\n\nintro\n', { updatedBy: 'agent-a' });
+    let c = store.getDoc(doc).content;
+    store.putDoc(doc, c.trimEnd() + '\n\n- 2026-01-02 09:00: drafted the outline\n', { updatedBy: 'agent-a' });
+    c = store.getDoc(doc).content;
+    store.putDoc(doc, c.replace('intro', 'new intro').replace('status: in_progress', 'status: in_progress\nupdated: 2026-01-03'), { updatedBy: 'agent-b' });
+    const tasks = feed.collectEvents(store).filter(e => e.type === 'task_update');
+    const noted = tasks.find(e => e.agent === 'agent-a' && e.action === 'noted');
+    assert.match(noted.summary, /^Note on Second task: 2026-01-02 09:00: drafted the outline/);
+    const rewrite = tasks.find(e => e.agent === 'agent-b');
+    assert.equal(rewrite.action, 'updated');
+    assert.match(rewrite.summary, /^Updated Second task: new intro/);
+  } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a Task Board write with no task note stays visible as a move', () => {
   const { dir, store } = tmpStore();
   try {
@@ -107,7 +125,7 @@ test('a failed heartbeat status is flagged not ok', () => {
       '---\nstatus: failed\n---\nx\n', { updatedBy: 'agent-b' });
     const beat = feed.collectEvents(store).find(e => e.type === 'heartbeat');
     assert.equal(beat.ok, false);
-    assert.equal(beat.agent, 'machine2');
+    assert.equal(beat.agent, 'agent-b'); // machine-level folder: the writer owns the check-in
   } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
