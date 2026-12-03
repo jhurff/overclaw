@@ -13,7 +13,7 @@ themes/<id>/theme.json
 themes/<id>/extra.css    optional
 ```
 
-Built-in packs are Matrix, USA, Neutral, and Desert Camo. They cannot be deleted. Matrix stays the default. Desert Camo is a free selectable pack with an original generic camo grain (CSS only, no external fonts or images).
+Built-in packs are Matrix, USA, Neutral, Desert Camo, and Galactic. They cannot be deleted. Matrix stays the default. Desert Camo and Galactic are free selectable packs (CSS only, no external fonts or images).
 
 Imported packs are stored on the server, outside git, so a deploy (`git reset --hard`) keeps them:
 

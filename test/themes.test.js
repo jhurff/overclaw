@@ -62,8 +62,9 @@ test('built-in packs define every token and Matrix is the default', () => {
   assert.equal(active.fallback, false);
   assert.equal(active.builtin, true);
   const ids = store.list().map(t => t.id);
-  assert.deepEqual(ids.filter(id => ['matrix', 'usa', 'neutral', 'desert-camo'].includes(id)).sort(), ['desert-camo', 'matrix', 'neutral', 'usa']);
-  for (const id of ['matrix', 'usa', 'neutral', 'desert-camo']) {
+  const builtins = ['desert-camo', 'galactic', 'matrix', 'neutral', 'usa'];
+  assert.deepEqual(ids.filter(id => builtins.includes(id)).sort(), builtins);
+  for (const id of builtins) {
     const pack = store.get(id);
     const missing = THEME_TOKEN_KEYS.filter(key => !pack.tokens[key]);
     assert.deepEqual(missing, [], id + ' is missing tokens');
@@ -114,6 +115,7 @@ test('built-in packs cannot be removed', () => {
   assert.throws(() => store.remove('matrix'), (err) => err instanceof ThemeError && err.status === 403);
   assert.throws(() => store.remove('usa'), (err) => err.status === 403);
   assert.throws(() => store.remove('desert-camo'), (err) => err.status === 403);
+  assert.throws(() => store.remove('galactic'), (err) => err.status === 403);
 });
 
 test('sample pack file validates and can be imported, then removed', () => {
@@ -346,4 +348,35 @@ test('GET ?theme= paints a preview and leaves the site default in place', async 
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('Galactic is a free built-in pack and is not the default', () => {
+  const { store } = tempStore();
+  const pack = store.get('galactic');
+  assert.equal(pack.builtin, true);
+  assert.equal(pack.active, false);
+  assert.equal(store.getActive().id, 'matrix');
+  assert.equal(pack.fonts.stylesheet, '');
+  assert.equal(/url\s*\(/i.test(pack.css), false);
+  const missing = THEME_TOKEN_KEYS.filter(key => !pack.tokens[key]);
+  assert.deepEqual(missing, []);
+  assert.match(pack.tokens['--oc-bg'], /^#07080D$/i);
+  assert.match(pack.tokens['--oc-accent'], /^#3CE0FF$/i);
+  assert.match(pack.tokens['--oc-stripe'], /^#F0A020$/i);
+  assert.match(pack.tokens['--oc-text'], /^#E8EEF8$/i);
+  assert.match(pack.description, /free/i);
+  assert.match(pack.css, /radial-gradient/);
+  assert.match(pack.css, /prefers-reduced-motion/);
+  assert.equal(store.reset().id, 'matrix');
+  assert.equal(store.getActive().id, 'matrix');
+});
+
+test('a galactic query previews the pack without changing the saved default', () => {
+  const { resolveRequestTheme } = require('../lib/themePacks');
+  const { store } = tempStore();
+  const preview = resolveRequestTheme(store, 'galactic');
+  assert.equal(preview.pack.id, 'galactic');
+  assert.equal(preview.preview, true);
+  assert.equal(preview.defaultId, 'matrix');
+  assert.equal(store.getActive().id, 'matrix');
 });

@@ -1,0 +1,70 @@
+:root { color-scheme: dark; }
+html, body, .lg-page {
+  background-color: var(--oc-bg);
+  background-image:
+    radial-gradient(1px 1px at 12% 18%, rgba(244, 247, 255, 0.72) 50%, transparent 51%),
+    radial-gradient(1px 1px at 28% 64%, rgba(244, 247, 255, 0.4) 50%, transparent 51%),
+    radial-gradient(1px 1px at 46% 22%, rgba(184, 244, 255, 0.55) 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 68% 38%, rgba(244, 247, 255, 0.8) 50%, transparent 51%),
+    radial-gradient(1px 1px at 82% 14%, rgba(244, 247, 255, 0.35) 50%, transparent 51%),
+    radial-gradient(1px 1px at 90% 72%, rgba(184, 244, 255, 0.5) 50%, transparent 51%),
+    radial-gradient(1px 1px at 8% 88%, rgba(244, 247, 255, 0.45) 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 54% 82%, rgba(244, 247, 255, 0.7) 50%, transparent 51%),
+    radial-gradient(1px 1px at 36% 46%, rgba(184, 244, 255, 0.3) 50%, transparent 51%),
+    radial-gradient(1px 1px at 74% 90%, rgba(244, 247, 255, 0.4) 50%, transparent 51%);
+  background-size: 460px 400px, 520px 460px, 400px 520px, 580px 420px, 440px 480px, 500px 380px, 420px 540px, 560px 440px, 380px 360px, 480px 500px;
+  background-attachment: fixed;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html, body, .lg-page {
+    animation: oc-galactic-drift 120s linear infinite;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html, body, .lg-page {
+    animation: none;
+  }
+}
+@keyframes oc-galactic-drift {
+  from { background-position: 0 0; }
+  to { background-position: 460px 400px; }
+}
+.oc-card, .kb-col, .stat-card, .oc-data-wrap, .agent-card, .lg-card,
+.rx-shell, .tl-wrap, .lf-feed, .lf-row, input, textarea, select,
+.markdown-body, .doc-body, .brain-doc, pre, code, .oc-code {
+  background-image: none;
+  animation: none;
+}
+.oc-header .main-title,
+.oc-header .tagline,
+.lg-logo,
+.lg-sub,
+.sw-title,
+.tb-title,
+.rx-label,
+.tl-mode,
+.ac-name,
+.lf-agent {
+  font-family: var(--oc-font-display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.oc-header .main-title,
+.lg-logo {
+  text-shadow: 0 0 8px rgba(60, 224, 255, 0.22);
+}
+.oc-header {
+  border-bottom: 1px solid var(--oc-border);
+}
+.tl-mode.is-live {
+  color: var(--oc-success-text);
+  border-color: var(--oc-success);
+}
+.tl-mode.is-replay, .rx-replaying .rx-state, .tl-btn[aria-pressed="true"] {
+  color: var(--oc-text-on-accent);
+  background: var(--oc-accent);
+  border-color: var(--oc-accent);
+}
+.rx-count, .rx-shell, .tl-tip, .rx-tooltip {
+  color: var(--oc-text-heading);
+}
