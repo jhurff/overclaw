@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const ClawBridge = require('./lib/ClawBridge'); // Import ClawBridge
 const swarmFeed = require('./lib/feed');
 const { buildHeartbeatHistory } = require('./lib/agents');
-const { createAuth, loginPath } = require('./lib/auth');
+const { createAuth } = require('./lib/auth');
 const ASSET_V = String(Date.now());
 const VaultReader = require('./lib/VaultReader'); // Vault integration
 const McpServer  = require('./lib/McpServer');   // MCP protocol server
@@ -162,16 +162,11 @@ app.use((req, res, next) => {
 // their existing bearer-key auth. Fails closed until a user exists.
 // See lib/auth.js for the exact route lists and README "Login".
 // ---------------------------------------------------------------------------
-function isKnownTheme(id) {
-  if (!themeStore) return false;
-  try { themeStore.get(id); return true; } catch { return false; }
-}
-
 const auth = createAuth({
   brainStore,
   mcpApiKey: process.env.MCP_API_KEY || ocConfig.mcpApiKey || null,
   bcrypt: require('bcrypt'),
-  isKnownTheme,
+  themeStore,
 });
 app.get('/healthz', (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ ok: true }); });
 app.use(auth.gate);
@@ -2784,7 +2779,7 @@ function brainAuth(req, res, next) {
   // Neither bearer nor session — redirect browsers, reject API callers
   const wantsBrowser = !auth && (req.headers.accept || '').includes('text/html');
   if (wantsBrowser) {
-    return res.redirect(loginPath(req.originalUrl, req.query && req.query.theme, null, isKnownTheme));
+    return res.redirect('/login?next=' + encodeURIComponent(req.originalUrl));
   }
   return res.status(401).json({ error: 'Unauthorized' });
 }
@@ -3023,7 +3018,7 @@ app.get('/brain/history', brainAuth, (req, res) => {
 });
 app.get('/brain/login', (req, res) => {
   const next = typeof req.query.next === 'string' ? req.query.next : '/brain';
-  res.redirect(302, loginPath(next, req.query && req.query.theme, null, isKnownTheme));
+  res.redirect(302, '/login?next=' + encodeURIComponent(next));
 });
 
 registerThemeRoutes(app, themeStore);
