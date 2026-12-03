@@ -13,7 +13,7 @@ themes/<id>/theme.json
 themes/<id>/extra.css    optional
 ```
 
-Built-in packs are Matrix, USA, and Neutral. They cannot be deleted.
+Built-in packs are Matrix, USA, Neutral, and Desert Camo. They cannot be deleted. Matrix stays the default. Desert Camo is a free selectable pack with an original generic camo grain (CSS only, no external fonts or images).
 
 Imported packs are stored on the server, outside git, so a deploy (`git reset --hard`) keeps them:
 
@@ -27,9 +27,11 @@ The active theme id is saved in both places:
 - `data/ui-settings.json` as `{ "activeThemeId": "matrix" }`
 - the Brain database `app_settings` table, key `activeThemeId`, when `brain.db` is available
 
-The browser also keeps the last applied CSS in `localStorage` under `overclaw-theme-pack` so the next paint can use it before the network responds. The server value is the source of truth across devices. A switch that has not finished saving is marked `overclaw-theme-pending` so a quick navigation does not flash the old pack.
+The browser also keeps the last applied CSS in `localStorage` under `overclaw-theme-pack` so the next paint can use it before the network responds. The server value is the site default across devices. A switch that has not finished saving is marked `overclaw-theme-pending` so a quick navigation does not flash the old pack.
 
-Open Settings, then Themes (`/settings/themes`) to switch, reset to Matrix, import, or remove an imported pack.
+A visitor can preview a pack without changing the site default: add `?theme=<id>` to any page (for example `?theme=desert-camo`), or use the header Theme menu. That choice is stored in `localStorage` as `overclaw-theme-pref` for that browser only. `?theme=default` clears the preview and returns to the site default.
+
+Open Settings, then Themes (`/settings/themes`) to change the site default, reset to Matrix, import, or remove an imported pack.
 
 ## Pack format
 

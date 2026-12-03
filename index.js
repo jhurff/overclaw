@@ -13,7 +13,7 @@ const VaultReader = require('./lib/VaultReader'); // Vault integration
 const McpServer  = require('./lib/McpServer');   // MCP protocol server
 const BrainStore = require('./lib/BrainStore');  // Document DB
 const instanceConfig = require('./lib/instanceConfig');
-const { ThemeStore } = require('./lib/themePacks');
+const { ThemeStore, resolveRequestTheme } = require('./lib/themePacks');
 const registerThemeRoutes = require('./lib/themeRoutes');
 const AgentWebhooks = require('./lib/agentWebhooks');
 const agentWebhooks = new AgentWebhooks();
@@ -133,13 +133,16 @@ app.set('trust proxy', 'loopback');
 app.use((req, res, next) => {
   try {
     if (!themeStore) throw new Error('theme store unavailable');
-    const active = themeStore.getActive();
-    res.locals.themeId = active.id;
-    res.locals.themeCss = active.css;
-    res.locals.themeColor = active.themeColor;
-    res.locals.themeFontStylesheet = (active.fonts && active.fonts.stylesheet) || '';
-    res.locals.themeEffects = active.effects || [];
-    res.locals.themeName = active.name;
+    const resolved = resolveRequestTheme(themeStore, req.query && req.query.theme);
+    const pack = resolved.pack;
+    res.locals.themeId = pack.id;
+    res.locals.themeCss = pack.css;
+    res.locals.themeColor = pack.themeColor;
+    res.locals.themeFontStylesheet = (pack.fonts && pack.fonts.stylesheet) || '';
+    res.locals.themeEffects = pack.effects || [];
+    res.locals.themeName = pack.name;
+    res.locals.themeDefaultId = resolved.defaultId;
+    res.locals.themePreview = resolved.preview;
   } catch (err) {
     res.locals.themeId = 'matrix';
     res.locals.themeCss = '';
@@ -147,6 +150,8 @@ app.use((req, res, next) => {
     res.locals.themeFontStylesheet = '';
     res.locals.themeEffects = ['digital-rain'];
     res.locals.themeName = 'Matrix';
+    res.locals.themeDefaultId = 'matrix';
+    res.locals.themePreview = false;
   }
   next();
 });

@@ -302,15 +302,77 @@
   startRain();
   considerBattery();
 
-  fetch('/api/themes/active', { headers: { 'Accept': 'application/json' } })
-    .then(function (r) { return r.ok ? r.json() : null; })
-    .then(function (pack) {
-      if (!pack || !pack.id) return;
-      var current = document.documentElement.getAttribute('data-theme');
-      var pending = localStorage.getItem('overclaw-theme-pending');
-      if (pending && pending === current) return;
-      if (pack.id !== current) window.ocApplyThemePack(pack);
-      else cachePack(pack);
-    })
-    .catch(function () {});
+  function readPref() {
+    try { return localStorage.getItem('overclaw-theme-pref') || ''; } catch (e) { return ''; }
+  }
+  function writePref(id) {
+    try {
+      if (id) localStorage.setItem('overclaw-theme-pref', id);
+      else localStorage.removeItem('overclaw-theme-pref');
+    } catch (e) {}
+  }
+  function fetchPack(path) {
+    return fetch(path, { headers: { 'Accept': 'application/json' } })
+      .then(function (r) { return r.ok ? r.json() : null; });
+  }
+  function applyNamedPack(id) {
+    if (!id) {
+      return fetchPack('/api/themes/active').then(function (pack) {
+        if (pack && pack.css) window.ocApplyThemePack(pack);
+        return pack;
+      });
+    }
+    return fetchPack('/api/themes/' + encodeURIComponent(id)).then(function (pack) {
+      if (pack && pack.css) window.ocApplyThemePack(pack);
+      return pack;
+    });
+  }
+
+  var pref = readPref();
+  if (pref) {
+    fetchPack('/api/themes/' + encodeURIComponent(pref))
+      .then(function (pack) {
+        if (pack && pack.css) window.ocApplyThemePack(pack);
+      })
+      .catch(function () {});
+  } else {
+    fetchPack('/api/themes/active')
+      .then(function (pack) {
+        if (!pack || !pack.id) return;
+        var current = document.documentElement.getAttribute('data-theme');
+        var pending = localStorage.getItem('overclaw-theme-pending');
+        if (pending && pending === current) return;
+        if (pack.id !== current) window.ocApplyThemePack(pack);
+        else cachePack(pack);
+      })
+      .catch(function () {});
+  }
+
+  var prefSelect = document.getElementById('theme-pref');
+  if (prefSelect) {
+    fetchPack('/api/themes')
+      .then(function (data) {
+        var themes = (data && data.themes) || [];
+        if (!themes.length) return;
+        var currentPref = readPref();
+        prefSelect.innerHTML = '';
+        var opt0 = document.createElement('option');
+        opt0.value = '';
+        opt0.textContent = 'Default';
+        prefSelect.appendChild(opt0);
+        themes.forEach(function (theme) {
+          var opt = document.createElement('option');
+          opt.value = theme.id;
+          opt.textContent = theme.name;
+          prefSelect.appendChild(opt);
+        });
+        prefSelect.value = currentPref;
+        prefSelect.addEventListener('change', function () {
+          var id = prefSelect.value;
+          writePref(id);
+          applyNamedPack(id).catch(function () {});
+        });
+      })
+      .catch(function () {});
+  }
 })();
