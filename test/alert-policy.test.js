@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const {
   isHandoffOnlyIssue,
+  isNoErrorValue,
   classifyHeartbeatAlert,
   parseDecommissionedAgents,
   jobsMatch,
@@ -312,4 +313,68 @@ test('replacement job on a new machine still alarms; retired host does not', () 
   });
   assert.equal(bill.actionable, false);
   assert.equal(bill.reason, 'retired-or-superseded');
+});
+
+test('isNoErrorValue: empty, [], none, n/a, null in any case, with or without a note', () => {
+  const clean = [
+    '', '   ', undefined, null, '[]', '[ ]', '{}', '"[]"', 'none', 'None', 'NONE', 'n/a', 'N/A', 'NA', 'null', 'Null', 'nil',
+    'no errors', 'No error', '-', '\u2014',
+    'none (known gap, non-alerting, reviewed 2026-12-02 04:30 ET: HubSpot AI Visibility not read)',
+    '[] reviewed 12/4', '[] (checked)', 'n/a: nothing to report', 'none, all sources read', 'null; ok', 'None.',
+  ];
+  for (const v of clean) assert.equal(isNoErrorValue(v), true, JSON.stringify(v));
+});
+
+test('isNoErrorValue: real error text still counts as an error', () => {
+  const real = [
+    'timeout talking to Brain API', 'none of the sources responded', 'Nonexistent path', 'nullpointer in importer',
+    '["fetch failed"]', '[boom]', 'error: 500', 'host unreachable: DNS failure',
+    'navigation failed', 'crashed: see log',
+  ];
+  for (const v of real) assert.equal(isNoErrorValue(v), false, JSON.stringify(v));
+});
+
+test('clean heartbeats with errors [] / none / n/a / null are not alerts, even when status is completed', () => {
+  for (const errors of ['[]', 'none', 'None', 'n/a', 'N/A', 'null', '', 'none (known gap, non-alerting, reviewed)']) {
+    for (const status of ['completed', 'success', 'ok', 'done']) {
+      const c = classifyHeartbeatAlert({ status, errors }, { policy: POLICY });
+      assert.equal(c.actionable, false, `${status} / ${errors}`);
+      assert.equal(c.suppress, true, `${status} / ${errors}`);
+    }
+  }
+});
+
+test('real error text still alerts, with a completed or failed status', () => {
+  const a = classifyHeartbeatAlert({ status: 'completed', errors: 'Brain write returned 500' }, { policy: POLICY });
+  assert.equal(a.actionable, true);
+  assert.equal(a.suppress, false);
+  assert.equal(a.alertDetail, 'Brain write returned 500');
+  const b = classifyHeartbeatAlert({ status: 'failed', errors: '[]' }, { policy: POLICY });
+  assert.equal(b.actionable, true);
+  const c = classifyHeartbeatAlert({ status: 'completed', errors: 'none of the sources responded' }, { policy: POLICY });
+  assert.equal(c.actionable, true);
+});
+
+test('a [] or none errors value never becomes the alert detail', () => {
+  const c = classifyHeartbeatAlert({ status: 'failed', errors: '[]' }, { policy: POLICY });
+  assert.equal(c.alertDetail, 'status: failed');
+});
+
+test('getAlerts: heartbeats with errors [] or "none (note)" are not listed, real errors are', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'overclaw-alerts-clean-'));
+  const hb = path.join(dir, '08 - QA-and-Monitoring', 'Heartbeats', 'Grok-Bot', 'Peter');
+  fs.mkdirSync(hb, { recursive: true });
+  const nowMs = Date.parse('2026-12-04T10:35:00-05:00');
+  const write = (name, status, errors) => fs.writeFileSync(path.join(hb, name), [
+    '---', `status: ${status}`, `errors: ${errors}`, '---', '', 'body', '',
+  ].join('\n'));
+  write('2026-12-03-15-26-overclaw-highland-retest.md', 'completed', '[]');
+  write('2026-12-03-14-48-overclaw-theme-retest.md', 'completed', '[]');
+  write('2026-12-02-08-30-aeo-weekly.md', 'completed', 'none (known gap, non-alerting, reviewed 2026-12-02 04:30 ET: needs a browser sign-in)');
+  write('2026-12-02-09-00-nulljob.md', 'completed', 'null');
+  write('2026-12-03-09-00-real-failure.md', 'completed', 'Brain write returned 500');
+
+  const alerts = await new VaultReader(dir).getAlerts({ recentDays: 7, nowMs });
+  assert.deepEqual(alerts.map(a => a.type), ['real failure']);
+  assert.equal(alerts[0].alertDetail, 'Brain write returned 500');
 });
