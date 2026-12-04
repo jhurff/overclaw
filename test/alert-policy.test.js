@@ -362,7 +362,7 @@ test('a [] or none errors value never becomes the alert detail', () => {
 
 test('getAlerts: heartbeats with errors [] or "none (note)" are not listed, real errors are', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'overclaw-alerts-clean-'));
-  const hb = path.join(dir, '08 - QA-and-Monitoring', 'Heartbeats', 'Grok-Bot', 'Peter');
+  const hb = path.join(dir, '08 - QA-and-Monitoring', 'Heartbeats', 'Host-A', 'Agent-One');
   fs.mkdirSync(hb, { recursive: true });
   const nowMs = Date.parse('2026-12-04T10:35:00-05:00');
   const write = (name, status, errors) => fs.writeFileSync(path.join(hb, name), [
