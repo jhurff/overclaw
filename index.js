@@ -29,7 +29,10 @@ try {
 const port = parseInt(process.env.PORT || ocConfig.port || '8355', 10); // Default 8355
 
 // OverClaw's own state (learnings, etc.) lives here, not in ~/.openclaw
-const OVERCLAW_DATA_DIR = path.join(__dirname, 'data');
+// Tests point this at a temp dir so they never touch the live settings file.
+const OVERCLAW_DATA_DIR = process.env.OVERCLAW_DATA_DIR
+  ? path.resolve(process.env.OVERCLAW_DATA_DIR)
+  : path.join(__dirname, 'data');
 
 // Initialize ClawBridge with environment variables
 const openclawGatewayUrl = process.env.OPENCLAW_GATEWAY_URL || ocConfig.openclawGatewayUrl || 'ws://127.0.0.1:18789';

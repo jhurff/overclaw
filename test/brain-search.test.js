@@ -121,7 +121,7 @@ test('search endpoint requires brain auth and survives special characters', { ti
       ...process.env,
       PORT: String(port),
       BIND_HOST: '127.0.0.1',
-      BRAIN_DB_PATH: dbPath,
+      BRAIN_DB_PATH: dbPath, OVERCLAW_DATA_DIR: path.join(path.dirname(dbPath), 'data'),
       VAULT_PATH: path.join(dir, 'vault'),
       OVERCLAW_ADMIN_USER: user,
       OVERCLAW_ADMIN_PASS: pass,

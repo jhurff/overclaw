@@ -35,6 +35,19 @@ If an unauthenticated visitor opens a gated page with `?theme=<id>`, the login r
 
 Open Settings, then Themes (`/settings/themes`) to change the site default, reset to Matrix, import, or remove an imported pack.
 
+## Who can change the saved default
+
+The saved default is what every signed-out visitor and every new browser sees, so it is guarded:
+
+- `POST /api/themes/active`, `POST /api/themes/reset`, and `DELETE /api/themes/:id` need an **admin** login. Editors, the read-only viewer, and the API key get `403`. Signed-out callers never reach them (`401`).
+- Every attempt, allowed or denied, is recorded: time, action, the previous and new default, the login name and role (or `api-key`), the client address, and a short user agent. Records are appended to `data/theme-audit.jsonl` (owner-only, rotated past 1 MiB) and printed to the service log as `theme-audit {...}`.
+- `GET /api/theme-audit` (signed-in only) returns the saved default and the most recent records. `?limit=` takes up to 200.
+- The service log prints `themes: saved default is <id>` at start-up.
+
+Previews (`?theme=<id>`, the header Theme menu) never write the saved default and are not audited.
+
+Set `OVERCLAW_DATA_DIR` to keep `ui-settings.json`, `themes/`, and the audit file somewhere other than `data/`. The test suite uses it so tests never touch a live settings file.
+
 ## Pack format
 
 `theme.json`:
@@ -110,9 +123,10 @@ Charts: `--oc-heat-0` through `--oc-heat-4`, `--oc-series-1` through `--oc-serie
 | --- | --- | --- | --- |
 | GET | `/api/themes` | | `{ themes, active }` |
 | GET | `/api/themes/active` | | active pack, including rendered `css` |
-| POST | `/api/themes/active` | `{ "id": "usa" }` | switch and persist |
-| POST | `/api/themes/reset` | | back to Matrix |
+| POST | `/api/themes/active` | `{ "id": "usa" }` | switch and persist (admin only, audited) |
+| POST | `/api/themes/reset` | | back to Matrix (admin only, audited) |
+| GET | `/api/theme-audit` | | `{ saved, entries }` recent changes to the saved default (signed-in) |
 | POST | `/api/themes/import` | `{ "pack": { ... } }` or `{ "zipBase64": "..." }` | validate, store, return the pack |
-| DELETE | `/api/themes/:id` | | remove an imported pack. Built-ins return an error. |
+| DELETE | `/api/themes/:id` | | remove an imported pack (admin only, audited). Built-ins return an error. |
 
 The Themes page is `/settings/themes`.

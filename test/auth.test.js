@@ -95,7 +95,7 @@ function start(dbPath, port, extra = {}) {
   const child = spawn(process.execPath, ['index.js'], {
     cwd: ROOT,
     env: {
-      ...process.env, PORT: String(port), BIND_HOST: '127.0.0.1', BRAIN_DB_PATH: dbPath,
+      ...process.env, PORT: String(port), BIND_HOST: '127.0.0.1', BRAIN_DB_PATH: dbPath, OVERCLAW_DATA_DIR: path.join(path.dirname(dbPath), 'data'),
       VAULT_PATH: path.join(path.dirname(dbPath), 'vault'), OPENCLAW_API_TOKEN: '', OPENCLAW_GATEWAY_URL: '',
       OVERCLAW_ADMIN_USER: '', OVERCLAW_ADMIN_PASS: '', ...extra,
     },
@@ -403,6 +403,18 @@ test('viewer login can read pages and APIs, is denied on writes, and can still p
       body: JSON.stringify({ id: before.id }),
     });
     assert.equal(reset.status, 200);
+
+    // Every change to the saved default is on record with who made it.
+    const trail = await (await st('/api/theme-audit', { headers: { cookie: adminCookie } })).json();
+    const ok = trail.entries.filter(e => e.outcome === 'ok' && e.action === 'set-default');
+    assert.ok(ok.length >= 2, JSON.stringify(trail));
+    assert.equal(ok[ok.length - 2].to, 'desert-camo');
+    assert.equal(ok[ok.length - 2].actor.user, 'qa-admin');
+    assert.equal(ok[ok.length - 2].actor.role, 'admin');
+    assert.equal(ok[ok.length - 2].actor.via, 'session');
+    assert.equal(ok[ok.length - 1].to, before.id);
+    // A signed-out caller cannot read it.
+    assert.equal((await st('/api/theme-audit')).status, 401);
   } finally {
     child.kill();
     fs.rmSync(dir, { recursive: true, force: true });
