@@ -327,17 +327,50 @@ test('reactor 3D scene, packet details modal, redaction, focus trap and agent pa
       }
     }
 
-    // Narrow screens: the package list and modal still fit.
+    function modalFit() {
+      return page.evaluate(() => {
+        const modal = document.querySelector('.pl-modal');
+        const foot = document.querySelector('.pl-foot');
+        const resume = foot && [...foot.querySelectorAll('button, a')].find(b => /Resume/i.test(b.textContent));
+        const r = modal.getBoundingClientRect();
+        const f = foot ? foot.getBoundingClientRect() : { top: 0, bottom: 0, height: 0 };
+        const b = resume ? resume.getBoundingClientRect() : { top: 0, bottom: 0, height: 0, left: 0, right: 0 };
+        const vw = window.innerWidth, vh = window.innerHeight;
+        return {
+          left: r.left, right: r.right, top: r.top, bottom: r.bottom, vw, vh,
+          resume: { top: b.top, bottom: b.bottom, left: b.left, right: b.right, height: b.height },
+          footBottom: f.bottom,
+          resumeVisible: !!resume && b.height >= 32 && b.top >= 0 && b.bottom <= vh + 0.5 && b.left >= 0 && b.right <= vw + 0.5,
+          modalFits: r.left >= 0 && r.right <= vw + 0.5 && r.top >= 0 && r.bottom <= vh + 0.5,
+        };
+      });
+    }
+
+    // Desktop: the action row stays on screen even when the payload is long.
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.goto(srv.base + '/swarm', { waitUntil: 'domcontentloaded' });
+    await waitFor(() => page.evaluate(() => document.querySelectorAll('.rx-tray-btn').length > 0), 20000, 'desktop list');
+    await page.click('.rx-tray-btn');
+    await page.waitForFunction(() => window.OCPayload.isOpen(), { timeout: 5000 });
+    await new Promise(r => setTimeout(r, 400));
+    const desk = await modalFit();
+    assert.ok(desk.modalFits && desk.resumeVisible, 'desktop modal ' + JSON.stringify(desk));
+    await page.keyboard.press('Escape');
+
+    // Narrow screens: the package list and modal still fit, and Resume is not clipped.
     await page.setViewport({ width: 390, height: 800, isMobile: true });
     await page.goto(srv.base + '/swarm', { waitUntil: 'domcontentloaded' });
     await waitFor(() => page.evaluate(() => document.querySelectorAll('.rx-tray-btn').length > 0), 20000, 'mobile list');
     await page.click('.rx-tray-btn');
     await page.waitForFunction(() => window.OCPayload.isOpen(), { timeout: 5000 });
-    const fit = await page.evaluate(() => {
-      const r = document.querySelector('.pl-modal').getBoundingClientRect();
-      return { left: r.left, right: r.right, vw: window.innerWidth, top: r.top, bottom: r.bottom, vh: window.innerHeight };
-    });
-    assert.ok(fit.left >= 0 && fit.right <= fit.vw + 0.5 && fit.top >= 0 && fit.bottom <= fit.vh + 0.5, JSON.stringify(fit));
+    await new Promise(r => setTimeout(r, 400));
+    const fit = await modalFit();
+    assert.ok(fit.modalFits && fit.resumeVisible, 'mobile modal ' + JSON.stringify(fit));
+    // Focus trap still holds on a short screen, including the pinned Resume button.
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.querySelector('.pl-modal').contains(document.activeElement)), true, 'mobile tab ' + i);
+    }
     await page.keyboard.press('Escape');
 
     // Reduced motion: no auto rotation.
