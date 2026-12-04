@@ -310,48 +310,14 @@ function getAgentIdFromSessionKey(sessionKey) {
 // ---------------------------------------------------------------------------
 const STUCK_DAYS_DEFAULT = parseInt(ocConfig.stuckDaysThreshold || '5', 10);
 
-/** Parse a date string that may include trailing time / timezone text. */
-function parseTaskDate(str) {
-  if (!str || str === '\u2014' || str === '-') return null;
-  let d = new Date(str);
-  if (!isNaN(d.getTime())) return d;
-  const m = str.match(/(\d{4}-\d{2}-\d{2})/);
-  if (m) { d = new Date(m[1]); if (!isNaN(d.getTime())) return d; }
-  return null;
-}
+const { flagStuckTask: flagStuckTaskAt } = require('./lib/taskFlags');
 
 /**
  * Mutates a task object with isStuck / isOverdue / isStale / staleDays / stuckReason.
- * Call on any in-progress task before returning it to the client.
+ * Dates are judged in America/New_York (see lib/taskFlags.js).
  */
 function flagStuckTask(task, now = Date.now(), stuckDays = STUCK_DAYS_DEFAULT) {
-  // Standing / operational tasks are not "in progress" and are never stuck.
-  if (!task || task.type === 'standing' || task.status === 'standing') return;
-  // 1. Past deadline?
-  if (task.deadline && task.deadline !== '\u2014') {
-    const dl = parseTaskDate(task.deadline);
-    if (dl && dl.getTime() < now) {
-      const d = Math.floor((now - dl.getTime()) / 86400000);
-      task.isStuck     = true;
-      task.isOverdue   = true;
-      task.overdueDays = d;
-      task.stuckReason = `Overdue by ${d}d (deadline was ${task.deadline})`;
-      return;
-    }
-  }
-  // 2. Stale (started too long ago)?
-  if (task.created && task.created !== '\u2014') {
-    const started = parseTaskDate(task.created);
-    if (started) {
-      const days = (now - started.getTime()) / 86400000;
-      if (days > stuckDays) {
-        task.isStuck    = true;
-        task.isStale    = true;
-        task.staleDays  = Math.floor(days);
-        task.stuckReason = `No activity for ${Math.floor(days)}d (in progress since ${task.created})`;
-      }
-    }
-  }
+  return flagStuckTaskAt(task, now, stuckDays);
 }
 
 /**
