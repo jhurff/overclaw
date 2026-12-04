@@ -237,7 +237,9 @@ test('HTTP routes switch, reset, reject a bad import, and refuse to delete Matri
   const { store } = tempStore();
   const app = express();
   app.use(express.json({ limit: '256kb' }));
-  registerThemeRoutes(app, store);
+  // Stand in for the login gate: an admin session.
+  app.use((req, res, next) => { req.authUser = { username: 'qa-admin', role: 'admin' }; req.authVia = 'session'; next(); });
+  registerThemeRoutes(app, store, { logger: { log() {}, warn() {} } });
   const server = await new Promise((resolve) => {
     const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
   });

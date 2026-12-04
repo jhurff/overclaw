@@ -236,6 +236,7 @@ test('app starts and /status responds', async () => {
       PORT: String(port),
       BIND_HOST: '127.0.0.1',
       BRAIN_DB_PATH: path.join(dir, 'brain.db'),
+      OVERCLAW_DATA_DIR: path.join(dir, 'data'),
       VAULT_PATH: path.join(dir, 'vault'),
       OVERCLAW_ADMIN_USER: 'test-admin',
       OVERCLAW_ADMIN_PASS: ADMIN_PASS,

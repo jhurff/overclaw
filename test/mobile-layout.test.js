@@ -95,7 +95,7 @@ function startServer(dbPath, port) {
       ...process.env,
       PORT: String(port),
       BIND_HOST: '127.0.0.1',
-      BRAIN_DB_PATH: dbPath,
+      BRAIN_DB_PATH: dbPath, OVERCLAW_DATA_DIR: path.join(path.dirname(dbPath), 'data'),
       VAULT_PATH: path.join(path.dirname(dbPath), 'vault'),
       OVERCLAW_ADMIN_USER: USER,
       OVERCLAW_ADMIN_PASS: PASS,
@@ -152,7 +152,7 @@ test('phone widths do not overflow and Brain stacks', { timeout: 300000, skip: !
   const puppeteer = require('puppeteer-core');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-mobile-'));
   const dbPath = path.join(dir, 'brain.db');
-  const settingsPath = path.join(ROOT, 'data', 'ui-settings.json');
+  const settingsPath = path.join(dir, 'data', 'ui-settings.json');
   const settingsBackup = fs.existsSync(settingsPath) ? fs.readFileSync(settingsPath) : null;
   seedBrain(dbPath);
   const port = 20000 + Math.floor(Math.random() * 20000);
