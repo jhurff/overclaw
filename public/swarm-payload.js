@@ -77,17 +77,20 @@
     head.appendChild(els.close);
     dialog.appendChild(head);
 
+    var body = el('div', 'pl-body');
+    els.body = body;
+
     els.desc = el('p', 'pl-desc');
     els.desc.id = 'pl-desc';
-    dialog.appendChild(els.desc);
+    body.appendChild(els.desc);
 
     els.meta = el('dl', 'pl-meta');
-    dialog.appendChild(els.meta);
+    body.appendChild(els.meta);
 
     els.status = el('p', 'pl-status');
     els.status.setAttribute('role', 'status');
     els.status.setAttribute('aria-live', 'polite');
-    dialog.appendChild(els.status);
+    body.appendChild(els.status);
 
     els.deltaSec = el('section', 'pl-sec');
     els.deltaSec.hidden = true;
@@ -99,7 +102,7 @@
     els.delta.tabIndex = 0;
     els.delta.setAttribute('aria-label', 'What changed, scrollable');
     els.deltaSec.appendChild(els.delta);
-    dialog.appendChild(els.deltaSec);
+    body.appendChild(els.deltaSec);
 
     els.prevSec = el('section', 'pl-sec');
     els.prevSec.hidden = true;
@@ -111,10 +114,11 @@
     els.prev.tabIndex = 0;
     els.prev.setAttribute('aria-label', 'Content preview, scrollable');
     els.prevSec.appendChild(els.prev);
-    dialog.appendChild(els.prevSec);
+    body.appendChild(els.prevSec);
 
     els.note = el('p', 'pl-note');
-    dialog.appendChild(els.note);
+    body.appendChild(els.note);
+    dialog.appendChild(body);
 
     var foot = el('div', 'pl-foot');
     els.open = el('a', 'pl-btn pl-btn-primary', 'Open document');
