@@ -104,14 +104,14 @@ curl -s -X POST "$BASE/api/agent/lineage/friction" ... \
 - `GET /api/lineage/schema` enums and the agency scale.
 - `GET /api/lineage/summary?channel=&agent=&days=&origin=` agency distribution by agent and by channel, friction counts.
 - `GET /api/lineage/roots?channel=&agent=&days=&origin=&limit=` original instructions with hop, execution and friction counts.
-- `GET /api/lineage/tree?root=<id>` one root with nested relay hops, executions, sub-actions and friction. Any id in the tree resolves to its root.
+- `GET /api/lineage/tree?root=<id>` one root with nested relay hops, executions, sub-actions and friction. Any instruction or execution id in the tree resolves to its root.
 - `GET /api/lineage/executions?...` and `GET /api/lineage/friction?kind=&agent=&channel=&resolved_by=`.
 
 ## Backfill
 
 `POST /api/agent/lineage/backfill` with `{"days": 60}` imports Task Board task
 files as instructions (`task:<TASK-ID>`) and one execution per assigned agent
-(`exec:task:<TASK-ID>`). It is idempotent and skips ids an agent already wrote.
+(`exec:task:<TASK-ID>`). It is idempotent, skips ids an agent already wrote, and drops its own rows for a task once an agent logs an instruction with that `task_id`.
 
 What it derives, and marks in `inferred_fields`:
 

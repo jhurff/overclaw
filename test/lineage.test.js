@@ -34,6 +34,7 @@ test('relay hops share the root and executions trace back to the original words'
   const fr = store.addFriction({ execution_id: 'exe-1', kind: 'confusion', what: 'Transcript said Matt Courtney; no such contact', resolution: 'Asked which person', resolved_by: 'asked_jimmy' }, { recordedBy: 'builder' });
   assert.equal(fr.root_instruction_id, 'ins-root');
 
+  assert.equal(store.tree('exe-2').root.id, 'ins-root');
   const t = store.tree('ins-hop');
   assert.equal(t.root.id, 'ins-root');
   assert.equal(t.counts.hops, 1);
@@ -110,6 +111,12 @@ test('backfill imports recent task files without scores and is idempotent', () =
   assert.equal(exe.inference_count, null);
   assert.equal(exe.status, 'done');
   assert.equal(store.summary({}).all.total, 1);
+
+  store.upsertInstruction({ id: 'relay:x', channel: 'relayed', raw_text: 'logged by hand', task_id: id }, { recordedBy: 'chief' });
+  const r3 = backfillFromTasks(store, brain, { days: 30 });
+  assert.equal(r3.imported, 0);
+  assert.equal(store.getInstruction('task:' + id), null);
+  assert.equal(store.getExecution('exec:task:' + id), null);
 });
 
 test('lineage code never touches alerts, heartbeats or notifiers', () => {
