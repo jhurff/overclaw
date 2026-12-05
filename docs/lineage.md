@@ -113,7 +113,7 @@ curl -s -X POST "$BASE/api/agent/lineage/friction" ... \
 (child hops, sub-actions and friction). Parents stay. The body is
 `{ "ids": ["exact-id", ...], "confirm": true }`. Wildcards are rejected. The
 agent API key must be configured and sent; this route is never open when the
-key is unset. `X-Agent-Name` is required. The response lists `deleted` ids by
+key is unset. The route is rate-limited. `X-Agent-Name` is required. The response lists `deleted` ids by
 type and any `missing` ids. This is a cleanup tool, not a general editor, and
 it does not raise alerts.
 
