@@ -342,6 +342,9 @@ test('probe evaluation: unreachable is unknown, never fail', () => {
   assert.deepEqual(by, { tls_valid: 'pass', tls_expiry: 'warn', hdr_hsts: 'pass', hdr_nosniff: 'pass', hdr_frame: 'pass', hdr_csp: 'fail', hdr_referrer: 'warn' });
   const down = evaluate({ host: 'a.example', now, tlsRes: { ok: false, error: 'ETIMEDOUT' }, httpRes: { ok: false, error: 'timeout' } });
   assert.ok(down.every(r => r.status === 'unknown'));
+  const expired = evaluate({ host: 'a.example', now, tlsRes: { ok: true, authorized: false, authError: 'CERT_HAS_EXPIRED', expired: true }, httpRes: { ok: false, error: 'CERT_HAS_EXPIRED' } });
+  assert.equal(expired.find(r => r.check_id === 'tls_valid').status, 'fail');
+  assert.equal(expired.find(r => r.check_id === 'tls_expiry').status, 'fail');
 });
 
 test('probes only touch enabled https assets', async () => {
