@@ -141,3 +141,12 @@ test('node and agent names stay AA on both table row surfaces in every theme', (
   }
   assert.deepEqual(failures, []);
 });
+
+test('a failed host health check from mbp-health still alarms', () => {
+  const policy = loadRetiredPolicy();
+  const r = classifyHeartbeatAlert(
+    { status: 'failed', errors: 'unreachable', agent: 'mbp-health', job: 'brain-api-health' },
+    { policy, agent: 'mbp-health', job: 'brain-api-health', type: 'brain-api-health', machine: 'BrightMove-MBP' },
+  );
+  assert.equal(r.actionable, true);
+});

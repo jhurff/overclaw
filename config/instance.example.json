@@ -1,5 +1,5 @@
 {
-  "_readme": "Copy this file to config/instance.json and fill in your values. config/instance.json is gitignored and never committed. Nodes list active agents in agents and retired ones in retiredAgents: a node with only retired agents shows Retired instead of a heartbeat. hbKeys adds per-agent heartbeat folders to a node, and securityAsset false keeps a managed-platform node out of security discovery. In agentMap, retired true keeps an old path or name for history but never routes to it or wakes it.",
+  "_readme": "Copy this file to config/instance.json and fill in your values. config/instance.json is gitignored and never committed. Nodes list active agents in agents and retired ones in retiredAgents: a node with only retired agents shows Retired instead of a heartbeat. hbKeys adds per-agent heartbeat folders to a node, and securityAsset false keeps a managed-platform node out of security discovery. In agentMap, retired true keeps an old path or name for history but never routes to it or wakes it. In scheduledTasksFallback, set enabled false and retired true to keep a row visible as Retired without deleting it (so it can be rolled back). mbp-health is a system source, not an agent.",
   "operatorName": "Operator",
   "operatorNames": [
     "Operator"

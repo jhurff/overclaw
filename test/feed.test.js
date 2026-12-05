@@ -238,3 +238,39 @@ test('registry link markup becomes plain names', () => {
   assert.equal(unwikilink('[[Page#agent-c]] and text'), 'agent-c and text');
   assert.equal(unwikilink('plain'), 'plain');
 });
+
+test('a machine-level health check-in posted as mbp-health stays a system source', () => {
+  const { dir, store } = tmpStore();
+  try {
+    const path = '08 - QA-and-Monitoring/Heartbeats/BrightMove-MBP/2026-12-05-10-00-brain-api-health.md';
+    const body = '---\njob: brain-api-health\nagent: mbp-health\nmachine: BrightMove-MBP\nstatus: success\nerrors: ""\n---\nok\n';
+    restWrite(store, 'mbp-health', path, body);
+    // A folder alias that used to point at a retired agent must not win.
+    const evs = feed.collectEvents(store, { aliases: { 'BrightMove-MBP': 'steve', 'h2fclanker2': 'spike' } });
+    const beat = evs.find(e => e.type === 'heartbeat');
+    assert.ok(beat, 'expected a heartbeat event');
+    assert.equal(beat.agent, 'mbp-health');
+    assert.equal(beat.system, true);
+    assert.equal(beat.ok, true);
+    assert.equal(evs.some(e => e.agent === 'steve'), false);
+    const stats = feed.computeStats(evs);
+    assert.equal(stats.agentsActive, 0);
+    assert.ok(!stats.activeAgents.includes('mbp-health'));
+  } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('heartbeatAgent: system writers beat folder aliases; regular writers still own a machine folder', () => {
+  assert.equal(feed.heartbeatAgent('BrightMove-MBP/2026-12-05-10-00-brain-api-health.md', 'mbp-health', { 'BrightMove-MBP': 'steve' }), 'mbp-health');
+  assert.equal(feed.heartbeatAgent('BrightMove-MBP/2026-12-05-10-00-brain-api-health.md', 'steve', {}), 'steve');
+  assert.equal(feed.heartbeatAgent('Grok-Bot/Luther/2026-12-05-10-00-session.md', 'luther', {}), 'luther');
+});
+
+test('a system source doing non-heartbeat work still does not count as an active agent', () => {
+  const events = [{
+    id: 'x', ts: Date.now() - 1000, type: 'brain_write', agent: 'mbp-health',
+    verb: 'write', action: null, target: 'T', summary: 's', system: true,
+  }];
+  const stats = feed.computeStats(events);
+  assert.equal(stats.agentsActive, 0);
+  assert.deepEqual(stats.activeAgents, []);
+});
