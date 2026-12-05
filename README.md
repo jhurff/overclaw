@@ -164,6 +164,14 @@ MCP tools include Brain access (`brain_read`, `brain_write`, `brain_search`, `br
 
 ---
 
+### Instruction lineage API
+
+Agents log how each instruction arrived (typed, voice, relayed or routine), the
+relay hops back to the original words, friction met during the work, and a 0 to
+5 agency score per execution. Writes use the agent key plus `X-Agent-Name` at
+`/api/agent/lineage/*`; the view is `/lineage`. Friction is display-only and
+never alerts. Schema and examples: [docs/lineage.md](docs/lineage.md).
+
 ## Agent harnesses OverClaw works with
 
 OverClaw is harness-agnostic. Any client that can make an authenticated HTTP request (or speak MCP) can use the Brain. These are the harnesses with evidence in this repo and in the reference swarm's Agent Registry:

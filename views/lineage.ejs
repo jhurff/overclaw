@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <%- include('partials/document-head') %>
+  <style>
+    .oc-main-content { overflow:hidden !important; height:calc(100vh - var(--oc-header-height)); }
+    .oc-dashboard-area {
+      display:flex !important; flex-direction:column !important; grid-template-columns:unset !important;
+      overflow-y:auto !important; overflow-x:hidden !important; padding:1rem 1.25rem !important; gap:0 !important;
+    }
+    .ln-top { display:flex; align-items:flex-start; justify-content:space-between; gap:1rem; flex-wrap:wrap; margin-bottom:0.75rem; }
+    .ln-title { font-size:1.1rem; font-weight:700; color:var(--oc-text); margin:0; }
+    .ln-sub { font-size:0.76rem; color:var(--oc-text-muted); margin:0.2rem 0 0; max-width:60rem; }
+    .ln-label { font-family:var(--oc-font-mono); font-size:0.66rem; font-weight:700; text-transform:uppercase; letter-spacing:0.09em; color:var(--oc-text-muted); }
+    .ln-section { margin:1.1rem 0 0.5rem; display:flex; align-items:baseline; gap:0.6rem; flex-wrap:wrap; }
+    .ln-note { font-size:0.68rem; color:var(--oc-text-faint); }
+
+    .ln-filters { display:flex; flex-wrap:wrap; gap:0.5rem 1rem; align-items:center; padding:0.6rem 0.75rem; border:1px solid var(--oc-border); border-radius:8px; background:var(--oc-bg-card); }
+    .ln-chips { display:flex; flex-wrap:wrap; gap:0.3rem; }
+    .ln-chip { font-size:0.72rem; padding:0.2rem 0.6rem; border-radius:999px; border:1px solid var(--oc-border-strong); background:transparent; color:var(--oc-text-muted); cursor:pointer; min-height:28px; }
+    .ln-chip[aria-pressed="true"] { background:var(--oc-accent-soft); border-color:var(--oc-accent); color:var(--oc-text); }
+    .ln-select { font-size:0.74rem; background:var(--oc-bg-input); color:var(--oc-text); border:1px solid var(--oc-border-strong); border-radius:4px; padding:0.2rem 0.4rem; min-height:28px; max-width:100%; }
+
+    .ln-cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:0.5rem; margin-top:0.75rem; }
+    .ln-card { background:var(--oc-bg-card); border:1px solid var(--oc-border); border-top:2px solid var(--oc-accent); border-radius:8px; padding:0.6rem 0.8rem; min-width:0; }
+    .ln-card .num { font-size:1.6rem; font-weight:800; line-height:1.1; color:var(--oc-text); font-family:var(--oc-font-mono); }
+    .ln-card .sub { font-size:0.66rem; color:var(--oc-text-muted); margin-top:2px; }
+
+    .ln-scale { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:0.4rem; }
+    .ln-scale div { border:1px solid var(--oc-border); border-radius:6px; padding:0.4rem 0.55rem; background:var(--oc-bg-card); font-size:0.7rem; color:var(--oc-text-muted); }
+    .ln-scale b { color:var(--oc-text); font-family:var(--oc-font-mono); }
+
+    .ln-grid2 { display:grid; grid-template-columns:1fr 1fr; gap:0.75rem; }
+    @media (max-width: 900px) { .ln-grid2 { grid-template-columns:1fr; } }
+    .ln-panel { background:var(--oc-bg-card); border:1px solid var(--oc-border); border-radius:8px; padding:0.7rem 0.8rem; min-width:0; }
+    .ln-bar-row { display:grid; grid-template-columns:minmax(70px, 110px) 1fr auto; gap:0.5rem; align-items:center; margin:0.3rem 0; font-size:0.74rem; }
+    .ln-bar-name { color:var(--oc-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .ln-bar { display:flex; height:14px; border-radius:3px; overflow:hidden; background:var(--oc-bg-sunken); border:1px solid var(--oc-border); min-width:0; }
+    .ln-bar span { display:block; height:100%; }
+    .ln-bar-meta { color:var(--oc-text-muted); font-family:var(--oc-font-mono); font-size:0.68rem; white-space:nowrap; }
+    .s0 { background:color-mix(in srgb, var(--oc-accent) 18%, transparent); }
+    .s1 { background:color-mix(in srgb, var(--oc-accent) 34%, transparent); }
+    .s2 { background:color-mix(in srgb, var(--oc-accent) 50%, transparent); }
+    .s3 { background:color-mix(in srgb, var(--oc-warning) 60%, transparent); }
+    .s4 { background:color-mix(in srgb, var(--oc-warning) 85%, transparent); }
+    .s5 { background:var(--oc-danger); }
+    .su { background:repeating-linear-gradient(45deg, var(--oc-border) 0 4px, transparent 4px 8px); }
+    .ln-legend { display:flex; flex-wrap:wrap; gap:0.5rem; font-size:0.66rem; color:var(--oc-text-muted); margin-top:0.4rem; }
+    .ln-legend i { display:inline-block; width:10px; height:10px; border-radius:2px; vertical-align:middle; margin-right:3px; border:1px solid var(--oc-border); }
+
+    .ln-list { display:flex; flex-direction:column; gap:0.4rem; }
+    .ln-item { background:var(--oc-bg-card); border:1px solid var(--oc-border); border-radius:8px; padding:0.55rem 0.7rem; cursor:pointer; min-width:0; text-align:left; color:inherit; font:inherit; width:100%; }
+    .ln-item:hover, .ln-item.sel { border-color:var(--oc-accent); }
+    .ln-item-top { display:flex; flex-wrap:wrap; gap:0.4rem; align-items:center; font-size:0.68rem; color:var(--oc-text-muted); }
+    .ln-item-text { font-size:0.8rem; color:var(--oc-text); margin-top:0.25rem; overflow-wrap:anywhere; }
+    .ln-badge { font-family:var(--oc-font-mono); font-size:0.62rem; font-weight:700; text-transform:uppercase; letter-spacing:0.05em; padding:1px 6px; border-radius:999px; border:1px solid var(--oc-border-strong); color:var(--oc-text); white-space:nowrap; }
+    .ch-typed { border-color:var(--oc-info); color:var(--oc-info-text); }
+    .ch-voice { border-color:var(--oc-success); color:var(--oc-success-text); }
+    .ch-relayed { border-color:var(--oc-accent); }
+    .ch-routine { border-color:var(--oc-warning); color:var(--oc-warning-text); }
+    .ch-unknown { border-style:dashed; color:var(--oc-text-muted); }
+    .fk-conflict, .fk-contradiction { border-color:var(--oc-warning); color:var(--oc-warning-text); }
+    .fk-confusion { border-color:var(--oc-info); color:var(--oc-info-text); }
+    .ln-inf { font-style:italic; color:var(--oc-text-faint); }
+
+    .ln-tree { font-size:0.78rem; }
+    .ln-tree ul { list-style:none; margin:0; padding-left:1rem; border-left:1px dashed var(--oc-border-strong); }
+    .ln-tree > ul { padding-left:0; border-left:none; }
+    .ln-node { margin:0.35rem 0; padding:0.45rem 0.6rem; border:1px solid var(--oc-border); border-radius:6px; background:var(--oc-bg-elevated, var(--oc-bg-card)); min-width:0; }
+    .ln-node .head { display:flex; flex-wrap:wrap; gap:0.35rem; align-items:center; color:var(--oc-text-muted); font-size:0.68rem; }
+    .ln-node .body { color:var(--oc-text); margin-top:0.2rem; overflow-wrap:anywhere; white-space:pre-wrap; }
+    .ln-node .why { color:var(--oc-text-muted); margin-top:0.2rem; font-size:0.72rem; overflow-wrap:anywhere; }
+    .ln-fr { margin-top:0.3rem; padding:0.3rem 0.5rem; border-left:3px solid var(--oc-warning); background:var(--oc-bg-sunken); border-radius:0 4px 4px 0; font-size:0.72rem; overflow-wrap:anywhere; }
+    .ln-empty { font-size:0.76rem; color:var(--oc-text-muted); padding:0.6rem; border:1px dashed var(--oc-border); border-radius:6px; }
+    .ln-more { font-size:0.72rem; margin-top:0.4rem; }
+  </style>
+</head>
+<body>
+  <%- include('partials/app-header') %>
+  <div class="oc-main-content">
+    <%- include('partials/sidebar', { currentPath: '/lineage' }) %>
+    <main class="oc-dashboard-area" id="ln-root">
+      <div class="ln-top">
+        <div>
+          <h1 class="ln-title">🧬 Instruction Lineage</h1>
+          <p class="ln-sub">How each ask reached an agent (typed, voice, relayed or routine), every relay hop back to the original words, the friction met along the way, and how much latitude the agent took on a 0 to 5 agency scale.</p>
+        </div>
+        <span class="ln-label" id="ln-updated"></span>
+      </div>
+
+      <div class="ln-filters" role="group" aria-label="Filters">
+        <span class="ln-label">Channel</span>
+        <div class="ln-chips" id="ln-channels"></div>
+        <label class="ln-label" for="ln-agent">Agent</label>
+        <select id="ln-agent" class="ln-select"><option value="">All agents</option></select>
+        <label class="ln-label" for="ln-days">Window</label>
+        <select id="ln-days" class="ln-select">
+          <option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option><option value="">All time</option>
+        </select>
+        <label class="ln-label" for="ln-origin">Source</label>
+        <select id="ln-origin" class="ln-select">
+          <option value="">Logged and backfilled</option><option value="api">Logged by agents</option><option value="backfill">Backfilled from tasks</option>
+        </select>
+      </div>
+
+      <div class="ln-cards" id="ln-cards"></div>
+
+      <div class="ln-section"><span class="ln-label">Agency scale</span><span class="ln-note">Scored per execution by the agent with a one-line reason. Unscored means nobody logged a score; backfilled rows are never scored for them.</span></div>
+      <div class="ln-scale" id="ln-scale"></div>
+
+      <div class="ln-grid2">
+        <div>
+          <div class="ln-section"><span class="ln-label">Agency by channel</span><span class="ln-note">Channel of the original instruction</span></div>
+          <div class="ln-panel" id="ln-by-channel"></div>
+        </div>
+        <div>
+          <div class="ln-section"><span class="ln-label">Agency by agent</span></div>
+          <div class="ln-panel" id="ln-by-agent"></div>
+        </div>
+      </div>
+
+      <div class="ln-grid2">
+        <div>
+          <div class="ln-section"><span class="ln-label">Root instructions</span><span class="ln-note">Pick one to see its lineage tree</span></div>
+          <div class="ln-list" id="ln-roots"></div>
+        </div>
+        <div>
+          <div class="ln-section"><span class="ln-label">Lineage tree</span></div>
+          <div class="ln-panel ln-tree" id="ln-tree"><div class="ln-empty">Select a root instruction.</div></div>
+        </div>
+      </div>
+
+      <div class="ln-section">
+        <span class="ln-label">Friction</span>
+        <div class="ln-chips" id="ln-kinds"></div>
+        <span class="ln-note">Shown here only. Friction never raises alerts, heartbeat warnings or notifications.</span>
+      </div>
+      <div class="ln-list" id="ln-friction"></div>
+    </main>
+  </div>
+
+<script>
+(function () {
+  const CHANNELS = ['', 'typed', 'voice', 'relayed', 'routine', 'unknown'];
+  const KINDS = ['', 'conflict', 'contradiction', 'confusion'];
+  const RESOLVED = { agent_guess: 'agent guess', asked_jimmy: 'asked Jimmy', rule_applied: 'rule applied', unresolved: 'unresolved' };
+  const state = { channel: '', kind: '', root: '' };
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const when = (ms) => ms ? new Date(ms).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET' : '';
+  const chBadge = (c) => '<span class="ln-badge ch-' + esc(c || 'unknown') + '">' + esc(c || 'unknown') + '</span>';
+  let scale = [];
+
+  function params(extra) {
+    const p = new URLSearchParams();
+    if (state.channel) p.set('channel', state.channel);
+    if ($('ln-agent').value) p.set('agent', $('ln-agent').value);
+    if ($('ln-days').value) p.set('days', $('ln-days').value);
+    if ($('ln-origin').value) p.set('origin', $('ln-origin').value);
+    Object.entries(extra || {}).forEach(([k, v]) => { if (v) p.set(k, v); });
+    return p.toString();
+  }
+  async function getJson(url) {
+    const r = await fetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+    if (!r.ok) throw new Error(url + ' ' + r.status);
+    return r.json();
+  }
+  function chips(el, values, cur, label, onPick) {
+    el.innerHTML = values.map((v) => '<button type="button" class="ln-chip" aria-pressed="' + (v === cur) + '" data-v="' + esc(v) + '">' + esc(v ? v : label) + '</button>').join('');
+    el.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => onPick(b.dataset.v)));
+  }
+  function bar(name, b) {
+    if (!b || !b.total) return '';
+    const segs = b.distribution.map((n, i) => n ? '<span class="s' + i + '" style="width:' + (100 * n / b.total) + '%" title="' + esc((scale[i] || {}).label) + ': ' + n + '"></span>' : '').join('')
+      + (b.unscored ? '<span class="su" style="width:' + (100 * b.unscored / b.total) + '%" title="Unscored: ' + b.unscored + '"></span>' : '');
+    const mean = b.mean === null ? 'unscored' : 'avg ' + b.mean;
+    return '<div class="ln-bar-row"><span class="ln-bar-name">' + esc(name) + '</span><div class="ln-bar">' + segs + '</div><span class="ln-bar-meta">' + b.total + ' · ' + mean + '</span></div>';
+  }
+  function legend() {
+    return '<div class="ln-legend">' + scale.map((s) => '<span><i class="s' + s.score + '"></i>' + s.score + ' ' + esc(s.label) + '</span>').join('') + '<span><i class="su"></i>unscored</span></div>';
+  }
+
+  async function loadSummary() {
+    const s = await getJson('/api/lineage/summary?' + params());
+    scale = s.scale || [];
+    $('ln-scale').innerHTML = scale.map((x) => '<div><b>' + x.score + ' ' + esc(x.label) + '</b><br>' + esc(x.help) + '</div>').join('');
+    const a = s.all;
+    const fr = s.friction || {};
+    const cards = [
+      ['Executions', a.total, a.scored + ' scored'],
+      ['Mean agency', a.mean === null ? '–' : a.mean, a.mean === null ? 'no scores yet' : 'of 5'],
+      ['Inferences', a.inferences, a.meanInferences === null ? 'none logged' : a.meanInferences + ' per logged execution'],
+      ['Voice asks', (s.instructionsByChannel || {}).voice || 0, 'typed ' + ((s.instructionsByChannel || {}).typed || 0)],
+      ['Friction', (fr.conflict || 0) + (fr.contradiction || 0) + (fr.confusion || 0), (fr.conflict || 0) + ' conflict · ' + (fr.contradiction || 0) + ' contra · ' + (fr.confusion || 0) + ' confusion'],
+    ];
+    $('ln-cards').innerHTML = cards.map((c) => '<div class="ln-card"><div class="ln-label">' + esc(c[0]) + '</div><div class="num">' + esc(c[1]) + '</div><div class="sub">' + esc(c[2]) + '</div></div>').join('');
+    const chOrder = ['typed', 'voice', 'relayed', 'routine', 'unknown'];
+    const chHtml = chOrder.map((c) => bar(c, (s.byChannel || {})[c])).join('');
+    $('ln-by-channel').innerHTML = chHtml ? chHtml + legend() : '<div class="ln-empty">No executions in this window.</div>';
+    const agHtml = Object.keys(s.byAgent || {}).map((k) => bar(k, s.byAgent[k])).join('');
+    $('ln-by-agent').innerHTML = agHtml ? agHtml + legend() : '<div class="ln-empty">No executions in this window.</div>';
+    const sel = $('ln-agent');
+    const cur = sel.value;
+    const known = new Set(Array.from(sel.options).map((o) => o.value));
+    Object.keys(s.byAgent || {}).forEach((k) => { if (!known.has(k)) { const o = document.createElement('option'); o.value = k; o.textContent = k; sel.appendChild(o); } });
+    sel.value = cur;
+    $('ln-updated').textContent = 'Updated ' + when(Date.now());
+  }
+
+  async function loadRoots() {
+    const d = await getJson('/api/lineage/roots?' + params({ limit: '100' }));
+    const roots = d.roots || [];
+    if (!roots.length) { $('ln-roots').innerHTML = '<div class="ln-empty">No instructions match these filters.</div>'; return; }
+    $('ln-roots').innerHTML = roots.map((r) => {
+      const verbatim = r.raw_text ? '' : ' <span class="ln-inf">(summary, not the original words)</span>';
+      const inf = (r.inferred_fields || []).length ? ' <span class="ln-inf">inferred: ' + esc(r.inferred_fields.join(', ')) + '</span>' : '';
+      return '<button type="button" class="ln-item' + (r.id === state.root ? ' sel' : '') + '" data-id="' + esc(r.id) + '">'
+        + '<div class="ln-item-top">' + chBadge(r.channel) + '<span>' + esc(when(r.issued_at)) + '</span><span>' + esc(r.issued_by || '?') + ' → ' + esc((r.agents || []).join(', ') || r.recipient || '?') + '</span>'
+        + (r.task_id ? '<span>' + esc(r.task_id) + '</span>' : '') + inf + '</div>'
+        + '<div class="ln-item-text">' + esc(r.raw_text || r.summary) + verbatim + '</div>'
+        + '<div class="ln-item-top"><span>' + r.hops + ' hop' + (r.hops === 1 ? '' : 's') + '</span><span>' + r.executions + ' execution' + (r.executions === 1 ? '' : 's') + '</span><span>' + r.friction + ' friction</span>'
+        + '<span>max agency ' + (r.max_agency === null ? 'unscored' : r.max_agency) + '</span></div></button>';
+    }).join('');
+    $('ln-roots').querySelectorAll('.ln-item').forEach((b) => b.addEventListener('click', () => { state.root = b.dataset.id; loadTree(); $('ln-roots').querySelectorAll('.ln-item').forEach((x) => x.classList.toggle('sel', x === b)); }));
+    if (!state.root && roots[0]) { state.root = roots[0].id; loadTree(); $('ln-roots').querySelector('.ln-item').classList.add('sel'); }
+  }
+
+  function renderNode(n) {
+    const r = n.record;
+    let html = '<li><div class="ln-node">';
+    if (n.type === 'instruction') {
+      html += '<div class="head"><span class="ln-badge">' + (r.parent_id ? 'relay hop' : 'original') + '</span>' + chBadge(r.channel)
+        + '<span>' + esc(r.issued_by || '?') + ' → ' + esc(r.recipient || '?') + '</span><span>' + esc(when(r.issued_at)) + '</span>'
+        + (r.source_ref ? '<span>' + esc(r.source_ref) + '</span>' : '') + '</div>'
+        + '<div class="body">' + esc(r.raw_text || r.summary) + (r.raw_text ? '' : ' <span class="ln-inf">(summary, not the original words)</span>') + '</div>'
+        + ((r.inferred_fields || []).length ? '<div class="why ln-inf">Inferred: ' + esc(r.inferred_fields.join(', ')) + (r.meta && r.meta.channel_basis ? ' (' + esc(r.meta.channel_basis) + ')' : '') + '</div>' : '');
+    } else {
+      const sc = r.agency_score === null ? '<span class="ln-badge su">unscored</span>' : '<span class="ln-badge s' + r.agency_score + '">' + r.agency_score + ' ' + esc(r.agency_label) + '</span>';
+      html += '<div class="head"><span class="ln-badge">execution</span><span>' + esc(r.agent) + '</span>' + sc + '<span>' + esc(r.status) + '</span>'
+        + '<span>' + (r.inference_count === null ? 'inferences not logged' : r.inference_count + ' inference' + (r.inference_count === 1 ? '' : 's')) + '</span>'
+        + '<span>' + esc(when(r.started_at)) + '</span>' + (r.task_id ? '<span>' + esc(r.task_id) + '</span>' : '') + '</div>'
+        + (r.title ? '<div class="body">' + esc(r.title) + '</div>' : '')
+        + (r.agency_reason ? '<div class="why">Why: ' + esc(r.agency_reason) + '</div>' : '')
+        + ((r.assumptions || []).length ? '<div class="why">Assumptions: ' + r.assumptions.map(esc).join('; ') + '</div>' : '')
+        + ((r.refs || []).length ? '<div class="why">Refs: ' + r.refs.map(esc).join(' · ') + '</div>' : '')
+        + ((r.inferred_fields || []).length ? '<div class="why ln-inf">Inferred: ' + esc(r.inferred_fields.join(', ')) + '</div>' : '')
+        + (n.friction || []).map((f) => '<div class="ln-fr"><span class="ln-badge fk-' + esc(f.kind) + '">' + esc(f.kind) + '</span> ' + esc(f.what)
+          + '<br><span class="ln-note">Resolved: ' + esc(RESOLVED[f.resolved_by] || f.resolved_by) + (f.resolution ? ' · ' + esc(f.resolution) : '') + (f.rule_ref ? ' (' + esc(f.rule_ref) + ')' : '') + '</span></div>').join('');
+    }
+    html += '</div>';
+    if (n.children && n.children.length) html += '<ul>' + n.children.map(renderNode).join('') + '</ul>';
+    return html + '</li>';
+  }
+
+  async function loadTree() {
+    if (!state.root) return;
+    try {
+      const d = await getJson('/api/lineage/tree?root=' + encodeURIComponent(state.root));
+      $('ln-tree').innerHTML = '<div class="ln-label" style="margin-bottom:0.3rem">' + d.counts.hops + ' relay hops · ' + d.counts.executions + ' executions · ' + d.counts.friction + ' friction</div><ul>' + renderNode(d.tree) + '</ul>';
+    } catch (e) { $('ln-tree').innerHTML = '<div class="ln-empty">Could not load this tree.</div>'; }
+  }
+
+  async function loadFriction() {
+    chips($('ln-kinds'), KINDS, state.kind, 'all', (v) => { state.kind = v; loadFriction(); });
+    const d = await getJson('/api/lineage/friction?' + params({ kind: state.kind, limit: '200' }));
+    const rows = d.friction || [];
+    $('ln-friction').innerHTML = rows.length ? rows.map((f) => '<button type="button" class="ln-item" data-root="' + esc(f.root_instruction_id) + '">'
+      + '<div class="ln-item-top"><span class="ln-badge fk-' + esc(f.kind) + '">' + esc(f.kind) + '</span>' + chBadge(f.root_channel) + '<span>' + esc(f.agent) + '</span><span>' + esc(when(f.occurred_at)) + '</span>'
+      + '<span>resolved: ' + esc(RESOLVED[f.resolved_by] || f.resolved_by) + '</span></div>'
+      + '<div class="ln-item-text">' + esc(f.what) + '</div>'
+      + (f.resolution ? '<div class="ln-item-top">' + esc(f.resolution) + '</div>' : '')
+      + (f.root_text ? '<div class="ln-item-top ln-inf">Original: ' + esc(String(f.root_text).slice(0, 220)) + '</div>' : '') + '</button>').join('')
+      : '<div class="ln-empty">No friction logged for these filters.</div>';
+    $('ln-friction').querySelectorAll('.ln-item').forEach((b) => b.addEventListener('click', () => { state.root = b.dataset.root; loadTree(); $('ln-tree').scrollIntoView({ behavior: 'smooth', block: 'start' }); }));
+  }
+
+  async function refresh() {
+    chips($('ln-channels'), CHANNELS, state.channel, 'all', (v) => { state.channel = v; state.root = ''; refresh(); });
+    try { await Promise.all([loadSummary(), loadRoots(), loadFriction()]); }
+    catch (e) { $('ln-cards').innerHTML = '<div class="ln-empty">Could not load lineage data.</div>'; }
+  }
+  ['ln-agent', 'ln-days', 'ln-origin'].forEach((id) => $(id).addEventListener('change', () => { state.root = ''; refresh(); }));
+  const qp = new URLSearchParams(location.search);
+  if (CHANNELS.includes(qp.get('channel') || '')) state.channel = qp.get('channel') || '';
+  if (qp.get('root')) state.root = qp.get('root');
+  if (state.root) loadTree();
+  refresh();
+})();
+</script>
+<%- include('partials/chrome-end') %>
+</body>
+</html>
