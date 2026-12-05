@@ -102,16 +102,29 @@ curl -s -X POST "$BASE/api/agent/lineage/friction" ... \
 ## Reads
 
 - `GET /api/lineage/schema` enums and the agency scale.
-- `GET /api/lineage/summary?channel=&agent=&days=&origin=` agency distribution by agent and by channel, friction counts.
+- `GET /api/lineage/summary?channel=&agent=&days=&origin=` agency distribution by agent and by channel, plus friction and instruction counts. All of those counts, including friction, use the same filters. An unknown `channel` (or `origin`/`kind`/`resolved_by`) returns 400 instead of being ignored. `unknown` is a valid channel value and still works as a filter.
 - `GET /api/lineage/roots?channel=&agent=&days=&origin=&limit=` original instructions with hop, execution and friction counts.
 - `GET /api/lineage/tree?root=<id>` one root with nested relay hops, executions, sub-actions and friction. Any instruction or execution id in the tree resolves to its root.
 - `GET /api/lineage/executions?...` and `GET /api/lineage/friction?kind=&agent=&channel=&resolved_by=`.
+
+## Delete
+
+`POST /api/agent/lineage/delete` removes exact record ids and their descendants
+(child hops, sub-actions and friction). Parents stay. The body is
+`{ "ids": ["exact-id", ...], "confirm": true }`. Wildcards are rejected. The
+agent API key must be configured and sent; this route is never open when the
+key is unset. The route is rate-limited. `X-Agent-Name` is required. The response lists `deleted` ids by
+type and any `missing` ids. This is a cleanup tool, not a general editor, and
+it does not raise alerts.
 
 ## Backfill
 
 `POST /api/agent/lineage/backfill` with `{"days": 60}` imports Task Board task
 files as instructions (`task:<TASK-ID>`) and one execution per assigned agent
 (`exec:task:<TASK-ID>`). It is idempotent, skips ids an agent already wrote, and drops its own rows for a task once an agent logs an instruction with that `task_id`.
+The response separates `imported` (new rows) from `rewritten` (an existing backfill row was updated) and `skipped`.
+
+A known historical assignee string, `grok-bot-peter`, is stored and shown as `peter` on write, backfill and store startup.
 
 What it derives, and marks in `inferred_fields`:
 
