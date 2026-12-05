@@ -10,8 +10,8 @@ const express = require('express');
 const bcrypt = require('bcrypt');
 const BrainStore = require('../lib/BrainStore');
 const { createAuth } = require('../lib/auth');
-const { SecurityStore, discoverAssets, normalizeCatalog, loadCatalog } = require('../lib/security');
-const { evaluate, runProbes } = require('../lib/securityProbe');
+const { SecurityStore, discoverAssets, normalizeCatalog, loadCatalog, scoreAsset, DEFAULT_SCORING } = require('../lib/security');
+const { evaluate, runProbes, enablementIntegrity } = require('../lib/securityProbe');
 const registerSecurityRoutes = require('../lib/securityRoutes');
 const { auditCsv } = require('../lib/securityRoutes');
 
@@ -126,7 +126,7 @@ test('agent key can request but never approve; only the owner session can', asyn
 test('store refuses approval from any channel but the owner session', () => {
   const { store } = fresh();
   store.upsertAsset({ id: 'node:a', name: 'A', type: 'node' }, { recordedBy: 'builder' });
-  const rq = store.requestStateChange({ asset_id: 'node:a', to_state: 'active_defense', reason: 'Harden SSH config' }, { requestedBy: 'builder', via: 'agent_key' });
+  const rq = store.requestStateChange({ asset_id: 'node:a', to_state: 'monitored', reason: 'Watch SSH config' }, { requestedBy: 'builder', via: 'agent_key' });
   for (const via of ['agent_key', 'session', 'bearer', undefined]) {
     assert.throws(() => store.approveRequest(rq.id, { decidedBy: 'builder', via }), /only the owner/);
   }
@@ -194,84 +194,304 @@ test('audit log is append-only at the database and has no edit route', async () 
     assert.equal(csv.status, 200);
     assert.match(csv.headers.get('content-type'), /text\/csv/);
     assert.match(csv.headers.get('content-disposition'), /attachment/);
-    assert.match(csv.text.split('\r\n')[0], /^seq,id,ts_iso,event,asset_id,request_id,actor,actor_via,requested_by,approver,reason,state_before,state_after,detail$/);
+    assert.match(csv.text.split('\r\n')[0], /^id,ts,ts_utc,event_type,actor_kind,actor_name,session_ref,asset_id,asset_type,from_state,to_state,action_id,approved_by,approved_at,approval_mode,approval_ref,result_status,request_id,requested_by,reason,detail,prev_hash,hash$/);
     assert.equal(csv.text.trim().split('\r\n').length, 4);
     const js = await s.call('GET', '/api/security/audit/export?format=json', { key: KEY });
     assert.equal(js.status, 200);
     assert.equal(js.json.count, 3);
+    assert.equal(js.json.chain.ok, true);
+    // Catalog audit schema: event types, actor kinds, approval block, hash chain.
+    const recs = js.json.audit;
+    assert.deepEqual(recs.map(r => r.event_type), ['asset.added', 'enablement.requested', 'enablement.approved']);
+    assert.deepEqual(recs.map(r => r.actor.kind), ['agent', 'agent', 'human']);
+    assert.equal(recs[2].approval.approved_by, 'owner');
+    assert.equal(recs[2].approval.approval_ref, req.id);
+    assert.match(recs[2].actor.session_ref, /^sess_[0-9a-f]{12}$/);
+    assert.doesNotMatch(JSON.stringify(recs), new RegExp(s.cookies.owner.split('=')[1]));
+    assert.match(recs[2].ts, /^2\d{3}-\d\d-\d\dT\d\d:\d\d:\d\d[-+]\d\d:\d\d$/);
+    assert.equal(recs[0].prev_hash, null);
+    assert.equal(recs[1].prev_hash, recs[0].hash);
+    assert.equal(recs[2].prev_hash, recs[1].hash);
+    assert.match(recs[2].ulid || recs[2].id, /^[0-9A-HJKMNP-TV-Z]{26}$/);
   } finally { await s.close(); }
 });
 
 test('csv export neutralizes spreadsheet formulas', () => {
-  const out = auditCsv([{ seq: 1, id: 'a', ts: 0, event: 'state_requested', reason: '=HYPERLINK("x")', actor: 'a', actor_via: 'agent_key' }]);
+  const out = auditCsv([{ id: 'a', ts: '2026-12-05T07:00:00-05:00', event_type: 'enablement.requested', reason: '=HYPERLINK("x")', actor: { kind: 'agent', name: 'a' }, result: { status: 'n/a' } }]);
   assert.match(out, /"'=HYPERLINK\(""x""\)"/);
 });
 
-// ── Scoring ──
+// ── Result validation order ──
 
-test('not enabled assets are unmonitored with no score; enabled assets score only from current results', () => {
-  let t = Date.parse('2026-12-05T12:00:00Z');
+test('a fail with no evidence is a 400 even on a not-enabled asset', async () => {
+  const s = await server();
+  try {
+    await s.call('POST', '/api/agent/security/assets', { key: KEY, agent: 'builder', body: { id: 'service:web', name: 'Web', type: 'service' } });
+    let r = await s.call('POST', '/api/agent/security/results', { key: KEY, agent: 'builder', body: { asset_id: 'service:web', check_id: 'WEB-04', status: 'fail' } });
+    assert.equal(r.status, 400);
+    assert.match(r.json.error, /evidence/);
+    // With evidence it reaches the state check: 409 because the asset is not enabled.
+    r = await s.call('POST', '/api/agent/security/results', { key: KEY, agent: 'builder', body: { asset_id: 'service:web', check_id: 'WEB-04', status: 'fail', evidence: 'no HSTS header' } });
+    assert.equal(r.status, 409);
+  } finally { await s.close(); }
+});
+
+test('a result with no asset_id is a 400, not a 404', async () => {
+  const s = await server();
+  try {
+    let r = await s.call('POST', '/api/agent/security/results', { key: KEY, agent: 'builder', body: { check_id: 'WEB-04', status: 'pass' } });
+    assert.equal(r.status, 400);
+    assert.match(r.json.error, /asset_id is required/);
+    assert.doesNotMatch(r.json.error, /undefined/);
+    r = await s.call('POST', '/api/agent/security/results', { key: KEY, agent: 'builder', body: {} });
+    assert.equal(r.status, 400);
+    r = await s.call('POST', '/api/agent/security/results', { key: KEY, agent: 'builder', body: { asset_id: 'service:nope', check_id: 'WEB-04', status: 'pass' } });
+    assert.equal(r.status, 404);
+  } finally { await s.close(); }
+});
+
+// ── Scoring (pure) ──
+
+const MIN = 60 * 1000;
+const NOW = Date.parse('2026-12-05T12:00:00Z');
+function ck(id, weight, extra = {}) {
+  return { id, name: id, category: 'T', weight, critical: false, frequency_seconds: 3600, soc2: [], nist_csf: [], nist_ai_rmf: [], applies_to: ['all'], ...extra };
+}
+function res(status, agoMin, extra = {}) {
+  return { status, observed_at: NOW - agoMin * MIN, evidence: status === 'fail' ? 'seen' : null, source: 'agent', read_source: 'box', asset_id: 'a', ...extra };
+}
+function score(checks, results) {
+  const recent = new Map(Object.entries(results));
+  return scoreAsset({ checks, recent, now: NOW, scoring: DEFAULT_SCORING, enabled: true });
+}
+
+test('asset score: weighted credit over fresh checks (pass 1, warn 0.5, excepted 0.5, fail 0)', () => {
+  const checks = [ck('A', 4), ck('B', 2), ck('C', 2), ck('D', 2)];
+  const r = score(checks, { A: [res('pass', 1)], B: [res('warn', 1)], C: [res('excepted', 1, { exception_id: 'X1' })], D: [res('fail', 1)] });
+  // (4*1 + 2*0.5 + 2*0.5 + 2*0) / 10 = 60
+  assert.equal(r.summary.known, 60);
+  assert.equal(r.summary.score, 60);
+  assert.equal(r.summary.band, 'weak');
+  assert.equal(r.summary.confidence, 1);
+  assert.equal(r.summary.cap, null);
+});
+
+test('caps: critical fail at 59, two heavy fails at 69, one heavy fail at 79; warn and excepted never cap', () => {
+  const many = [ck('H', 8), ck('G', 9), ...Array.from({ length: 10 }, (_, i) => ck('P' + i, 10))];
+  const passAll = Object.fromEntries(many.map(c => [c.id, [res('pass', 1)]]));
+  let r = score(many, passAll);
+  assert.equal(r.summary.score, 100);
+  r = score(many, { ...passAll, H: [res('fail', 1)] });
+  assert.equal(r.summary.cap.cap, 79);
+  assert.equal(r.summary.score, 79);
+  r = score(many, { ...passAll, H: [res('fail', 1)], G: [res('fail', 1)] });
+  assert.equal(r.summary.cap.cap, 69);
+  assert.equal(r.summary.score, 69);
+  const crit = [ck('K', 2, { critical: true }), ...many];
+  r = score(crit, { ...passAll, K: [res('fail', 1)] });
+  assert.equal(r.summary.cap.cap, 59);
+  assert.equal(r.summary.score, 59);
+  // A runner-flagged critical_when fail caps too.
+  const cw = [ck('W', 2, { critical_when: 'expired' }), ...many];
+  r = score(cw, { ...passAll, W: [res('fail', 1, { critical: 1 })] });
+  assert.equal(r.summary.score, 59);
+  // Warn on a critical check and an excepted heavy check: no cap.
+  r = score(crit, { ...passAll, K: [res('warn', 1)], H: [res('excepted', 1, { exception_id: 'X' })] });
+  assert.equal(r.summary.cap, null);
+  // The cap never raises a score that is already lower.
+  const low = [ck('K', 10, { critical: true }), ck('Z', 10)];
+  r = score(low, { K: [res('fail', 1)], Z: [res('fail', 1)] });
+  assert.equal(r.summary.score, 0);
+});
+
+test('confidence under 0.6 scores the capped floor and marks it provisional', () => {
+  const checks = [ck('A', 2), ck('B', 8)];
+  const r = score(checks, { A: [res('pass', 1)] });
+  assert.equal(r.summary.known, 100);
+  assert.equal(r.summary.floor, 20);
+  assert.equal(r.summary.confidence, 0.2);
+  assert.equal(r.summary.provisional, true);
+  assert.equal(r.summary.score, 20);
+  const none = score(checks, {});
+  assert.equal(none.summary.score, null, 'no evaluated checks is no score, not zero');
+  assert.equal(none.summary.status, 'awaiting_checks');
+});
+
+test('staleness: a result older than 2x the check frequency is unknown, earns nothing and never alerts', () => {
+  const checks = [ck('A', 8, { critical: true }), ck('B', 2)];
+  const fresh = score(checks, { A: [res('fail', 30), res('fail', 60)], B: [res('pass', 1)] });
+  assert.equal(fresh.summary.cap.cap, 59);
+  assert.equal(fresh.findings[0].alertable, true);
+  // 1h frequency: 121 minutes old is stale.
+  const stale = score(checks, { A: [res('fail', 121), res('fail', 150)], B: [res('pass', 1)] });
+  const row = stale.rows.find(x => x.check_id === 'A');
+  assert.equal(row.status, 'unknown');
+  assert.equal(row.fresh, false);
+  assert.equal(stale.findings.length, 0);
+  assert.equal(stale.summary.cap, null, 'a stale fail does not cap');
+  assert.equal(stale.summary.counts.stale, 1);
+  assert.equal(stale.summary.coverage.fresh, 1);
+  // Exactly 2x is still fresh.
+  const edge = score(checks, { A: [res('pass', 120)], B: [res('pass', 1)] });
+  assert.equal(edge.rows.find(x => x.check_id === 'A').fresh, true);
+});
+
+test('second read: a fail alerts only when an earlier fail at least 5 minutes before confirms it', () => {
+  const checks = [ck('A', 7), ck('L', 6), ck('C', 3, { critical: true })];
+  // One read: a finding, awaiting confirmation, not alertable.
+  let r = score(checks, { A: [res('fail', 1)] });
+  let f = r.findings.find(x => x.check_id === 'A');
+  assert.equal(f.alertable, false);
+  assert.equal(f.awaiting_confirmation, true);
+  // Second read only 3 minutes apart: still not confirmed.
+  r = score(checks, { A: [res('fail', 1), res('fail', 4)] });
+  assert.equal(r.findings[0].alertable, false);
+  // 5 minutes apart: confirmed and alertable.
+  r = score(checks, { A: [res('fail', 1), res('fail', 6)] });
+  f = r.findings[0];
+  assert.equal(f.confirmed, true);
+  assert.equal(f.alertable, true);
+  assert.match(f.alert_key, /^a\|A\|/);
+  // A pass in between breaks the confirmation.
+  r = score(checks, { A: [res('fail', 1), res('pass', 10)] });
+  assert.equal(r.findings[0].alertable, false);
+  // Confirmed but weight 6 and not critical: shown, never alerts.
+  r = score(checks, { L: [res('fail', 1), res('fail', 10)] });
+  assert.equal(r.findings[0].confirmed, true);
+  assert.equal(r.findings[0].alertable, false);
+  // Critical with low weight alerts once confirmed.
+  r = score(checks, { C: [res('fail', 1), res('fail', 10)] });
+  assert.equal(r.findings[0].alertable, true);
+  // Warn and excepted never alert.
+  r = score(checks, { A: [res('warn', 1), res('warn', 10)], C: [res('excepted', 1, { exception_id: 'X' }), res('excepted', 10, { exception_id: 'X' })] });
+  assert.ok(r.findings.every(x => !x.alertable));
+  // Independent confirmation is reported when the reads came from different places.
+  r = score(checks, { A: [res('fail', 1, { read_source: 'mbp' }), res('fail', 10, { read_source: 'box' })] });
+  assert.equal(r.rows.find(x => x.check_id === 'A').independent_confirm, true);
+});
+
+// ── Portfolio scoring and coverage (store) ──
+
+function enable(store, id, to = 'monitored') {
+  const rq = store.requestStateChange({ asset_id: id, to_state: to, reason: 'test enablement' }, { requestedBy: 'builder', via: 'agent_key' });
+  store.approveRequest(rq.id, { decidedBy: 'owner', via: 'owner_session' });
+}
+
+test('portfolio: tier-weighted average over in-scope enabled assets, capped at 69 by a tier 1 asset at 59 or below', () => {
+  let t = NOW;
   const { store } = fresh({ now: () => t });
-  store.upsertAsset({ id: 'service:a', name: 'A', type: 'service', url: 'https://a.example/' }, { recordedBy: 'builder' });
-  store.upsertAsset({ id: 'node:b', name: 'B', type: 'node' }, { recordedBy: 'builder' });
+  store.upsertAsset({ id: 'service:t1', name: 'T1', type: 'service', tier: 1 }, { recordedBy: 'b' });
+  store.upsertAsset({ id: 'service:t3', name: 'T3', type: 'service', tier: 3 }, { recordedBy: 'b' });
+  store.upsertAsset({ id: 'service:off', name: 'Off', type: 'service', tier: 1 }, { recordedBy: 'b' });
+  store.upsertAsset({ id: 'service:oos', name: 'Out', type: 'service', tier: 1, in_scope: false }, { recordedBy: 'b' });
   let p = store.portfolio();
   assert.equal(p.score, null);
-  assert.equal(p.coverage, 0);
-  assert.equal(p.totals.enabled, 0);
+  assert.equal(p.totals.in_scope, 3);
+  assert.equal(p.coverage_detail.asset_pct, 0);
+  enable(store, 'service:t1'); enable(store, 'service:t3');
+  const web = ['WEB-01', 'WEB-03', 'WEB-04', 'WEB-05', 'WEB-06'];
+  const all = (id, st) => web.map(c => ({ asset_id: id, check_id: c, status: st, evidence: 'observed' }));
+  // Only the 5 web checks report; SEC-01, BAK-01, DEP-01 and OC-01 stay unknown.
+  store.recordResults(all('service:t1', 'pass'), { recordedBy: 'x', source: 'agent' });
+  store.recordResults(all('service:t3', 'warn'), { recordedBy: 'x', source: 'agent' });
+  p = store.portfolio();
+  const t1 = p.assets.find(a => a.id === 'service:t1');
+  const t3 = p.assets.find(a => a.id === 'service:t3');
+  assert.equal(t1.known, 100);
+  assert.equal(t3.known, 50);
+  // Applicable weight 25 web + SEC-01 10 + BAK-01 8 + DEP-01 7 + OC-01 8 = 58;
+  // evaluated 25 -> confidence 0.431, so the score is the provisional floor.
+  assert.equal(t1.confidence, 0.431);
+  assert.equal(t1.provisional, true);
+  assert.equal(t1.score, 43.1);
+  assert.equal(t3.score, 21.6);
+  // (3*43.1 + 1*21.6) / 4 = 37.725
+  assert.equal(p.score, 37.7);
+  assert.equal(p.cap.applied, false, 'already under 69');
+  // Coverage: 2 of 3 in-scope assets; tier weighted (3+1)/(3+1+3).
+  assert.equal(p.coverage_detail.asset_pct, 66.7);
+  assert.equal(p.coverage_detail.asset_pct_tier_weighted, 57.1);
+  // Fresh results / applicable checks on enabled assets: 10 of 18 (9 each).
+  assert.equal(p.coverage_detail.checks_applicable, 18);
+  assert.equal(p.coverage_detail.checks_fresh, 10);
+  assert.equal(p.coverage_detail.check_pct, 55.6);
+  assert.equal(p.assets.find(a => a.id === 'service:off').score, null);
+
+  // Fill the rest so both are confident, then fail a critical check on tier 1.
+  const rest = (id, st) => ['SEC-01', 'BAK-01', 'DEP-01', 'OC-01'].map(c => ({ asset_id: id, check_id: c, status: st, evidence: 'observed' }));
+  t += MIN;
+  store.recordResults(rest('service:t1', 'pass'), { recordedBy: 'x', source: 'agent' });
+  store.recordResults([...all('service:t3', 'pass'), ...rest('service:t3', 'pass')], { recordedBy: 'x', source: 'agent' });
+  t += MIN;
+  p = store.portfolio();
+  assert.equal(p.score, 100);
+  store.recordResults([{ asset_id: 'service:t1', check_id: 'SEC-01', status: 'fail', evidence: 'token in a log line (redacted)' }], { recordedBy: 'x', source: 'agent' });
+  p = store.portfolio();
+  const capped = p.assets.find(a => a.id === 'service:t1');
+  assert.equal(capped.score, 59);
+  // Raw (3*59 + 1*100) / 4 = 69.25 -> capped to 69.
+  assert.equal(p.score, 69);
+  assert.equal(p.cap.applied, true);
+  assert.equal(p.assets[0].tier, 1, 'sorted by tier first');
+});
+
+test('excepted results need a catalog exception that covers the check', () => {
+  const cat = normalizeCatalog({ ...JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'security-checks.json'), 'utf8')),
+    exceptions: [{ id: 'X-ONE', text: 'accepted', checks_touched: ['WEB-04'] }] }, 'test');
+  const { store } = fresh({ catalog: cat });
+  store.upsertAsset({ id: 'service:a', name: 'A', type: 'service' }, { recordedBy: 'b' });
+  enable(store, 'service:a');
+  assert.throws(() => store.recordResults([{ asset_id: 'service:a', check_id: 'WEB-04', status: 'excepted' }], { recordedBy: 'x', source: 'agent' }), /exception_id/);
+  assert.throws(() => store.recordResults([{ asset_id: 'service:a', check_id: 'WEB-04', status: 'excepted', exception_id: 'NOPE' }], { recordedBy: 'x', source: 'agent' }), /unknown exception/);
+  assert.throws(() => store.recordResults([{ asset_id: 'service:a', check_id: 'WEB-05', status: 'excepted', exception_id: 'X-ONE' }], { recordedBy: 'x', source: 'agent' }), /does not cover/);
+  store.recordResults([{ asset_id: 'service:a', check_id: 'WEB-04', status: 'excepted', exception_id: 'X-ONE' }], { recordedBy: 'x', source: 'agent' });
+  assert.throws(() => store.recordResults([{ asset_id: 'service:a', check_id: 'HOST-02', status: 'pass' }], { recordedBy: 'x', source: 'agent' }), /does not apply/);
+});
+
+test('not enabled assets are unmonitored with no score and no results', () => {
+  const { store } = fresh();
+  store.upsertAsset({ id: 'service:a', name: 'A', type: 'service', url: 'https://a.example/' }, { recordedBy: 'builder' });
+  const p = store.portfolio();
   assert.ok(p.assets.every(a => a.status === 'unmonitored' && a.score === null));
-
-  assert.throws(() => store.recordResults([{ asset_id: 'service:a', check_id: 'hdr_hsts', status: 'pass' }], { recordedBy: 'x', source: 'agent' }), /not enabled/);
-
-  const rq = store.requestStateChange({ asset_id: 'service:a', to_state: 'monitored', reason: 'Turn on checks' }, { requestedBy: 'builder', via: 'agent_key' });
-  store.approveRequest(rq.id, { decidedBy: 'owner', via: 'owner_session' });
-  p = store.portfolio();
-  assert.equal(p.coverage, 50);
-  assert.equal(p.score, null, 'enabled but no results yet is not a score');
-  assert.equal(p.assets.find(a => a.id === 'service:a').status, 'awaiting_checks');
-
-  assert.throws(() => store.recordResults([{ asset_id: 'service:a', check_id: 'tls_valid', status: 'fail' }], { recordedBy: 'x', source: 'agent' }), /evidence/);
-  store.recordResults([
-    { asset_id: 'service:a', check_id: 'tls_valid', status: 'pass', evidence: 'trusted' },      // w3
-    { asset_id: 'service:a', check_id: 'hdr_hsts', status: 'fail', evidence: 'no HSTS header' }, // w2
-    { asset_id: 'service:a', check_id: 'hdr_referrer', status: 'warn', evidence: 'no Referrer-Policy' }, // w0.5
-  ], { recordedBy: 'x', source: 'agent' });
-  p = store.portfolio();
-  // (3*1 + 2*0 + 0.5*0.5) / 5.5 = 0.5909
-  assert.equal(p.score, 59);
-  const findings = p.findings;
-  assert.equal(findings.length, 2);
-  assert.equal(findings.find(f => f.check_id === 'hdr_hsts').alertable, true);
-  assert.equal(findings.find(f => f.check_id === 'hdr_referrer').alertable, false);
-  assert.equal(p.assets.find(a => a.id === 'node:b').score, null);
-
-  // 49 hours later the 48h checks are stale: no score, no findings, no alerts.
-  t += 49 * 3600e3;
-  p = store.portfolio();
-  assert.equal(p.score, null);
-  assert.equal(p.findings.length, 0);
+  assert.throws(() => store.recordResults([{ asset_id: 'service:a', check_id: 'WEB-04', status: 'pass' }], { recordedBy: 'x', source: 'agent' }), /not enabled/);
 });
 
 test('secrets are redacted from evidence and descriptions', () => {
   const { store } = fresh();
   store.upsertAsset({ id: 'app:x', name: 'X', type: 'app', description: 'api_key=abcd1234efgh5678 deployed' }, { recordedBy: 'b' });
   assert.doesNotMatch(store.getAsset('app:x').description, /abcd1234/);
-  const rq = store.requestStateChange({ asset_id: 'app:x', to_state: 'monitored', reason: 'enable it please' }, { requestedBy: 'b', via: 'agent_key' });
-  store.approveRequest(rq.id, { decidedBy: 'owner', via: 'owner_session' });
-  store.recordResults([{ asset_id: 'app:x', check_id: 'secrets_exposure', status: 'fail', evidence: 'Found token ghp_' + 'a'.repeat(36) + ' in logs' }], { recordedBy: 'b', source: 'agent' });
+  enable(store, 'app:x');
+  store.recordResults([{ asset_id: 'app:x', check_id: 'SEC-01', status: 'fail', evidence: 'Found token ghp_' + 'a'.repeat(36) + ' in logs' }], { recordedBy: 'b', source: 'agent' });
   const ev = store.portfolio().findings[0].evidence;
   assert.doesNotMatch(ev, /ghp_a/);
   assert.match(ev, /redacted/);
 });
 
-test('hardening writes are blocked unless the asset is approved for Active Defense', async () => {
+test('Active Defense needs Monitored first; hardening writes need Active Defense', async () => {
   const s = await server();
   try {
-    await seedAndRequest(s, 'monitored');
+    await s.call('POST', '/api/agent/security/assets', { key: KEY, agent: 'builder', body: { id: 'service:web', name: 'Web', type: 'service' } });
+    let r = await s.call('POST', '/api/agent/security/requests', { key: KEY, agent: 'builder', body: { asset_id: 'service:web', to_state: 'active_defense', reason: 'Skip ahead' } });
+    assert.equal(r.status, 409);
+    assert.match(r.json.error, /Monitored first/);
+    r = await s.call('POST', '/api/agent/security/assets/service:web/enable-request', { key: KEY, agent: 'builder', body: { reason: 'Start read-only checks' } });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.json.request.to_state, 'monitored');
     const body = { asset_id: 'service:web', change: 'Disable password SSH', before: 'PasswordAuthentication yes', after: 'PasswordAuthentication no', rollback: 'Set it back to yes and reload sshd' };
-    let r = await s.call('POST', '/api/agent/security/hardening', { key: KEY, agent: 'builder', body });
+    r = await s.call('POST', '/api/agent/security/hardening', { key: KEY, agent: 'builder', body });
     assert.equal(r.status, 403);
     const pending = s.store.listRequests({ status: 'pending' })[0];
-    await s.call('POST', `/api/security/requests/${pending.id}/approve`, { cookie: s.cookies.owner, body: {} });
+    // The catalog-style approvals route: agents refused, owner session accepted.
+    r = await s.call('POST', `/api/agent/security/approvals/${pending.id}`, { key: KEY, agent: 'builder', body: { decision: 'approve' } });
+    assert.equal(r.status, 403);
+    r = await s.call('POST', `/api/security/approvals/${pending.id}`, { key: KEY, agent: 'builder', body: { decision: 'approve' } });
+    assert.equal(r.status, 403);
+    r = await s.call('POST', `/api/security/approvals/${pending.id}`, { cookie: s.cookies.editor, body: { decision: 'approve' } });
+    assert.equal(r.status, 403);
+    r = await s.call('POST', `/api/security/approvals/${pending.id}`, { cookie: s.cookies.owner, body: { decision: 'maybe' } });
+    assert.equal(r.status, 400);
+    r = await s.call('POST', `/api/security/approvals/${pending.id}`, { cookie: s.cookies.owner, body: { decision: 'approve' } });
+    assert.equal(r.status, 200);
     r = await s.call('POST', '/api/security/requests', { cookie: s.cookies.owner, body: { asset_id: 'service:web', to_state: 'active_defense', reason: 'Allow hardening' } });
     assert.equal(r.status, 200);
     await s.call('POST', `/api/security/requests/${r.json.request.id}/approve`, { cookie: s.cookies.owner, body: {} });
@@ -280,7 +500,12 @@ test('hardening writes are blocked unless the asset is approved for Active Defen
     r = await s.call('POST', '/api/agent/security/hardening', { key: KEY, agent: 'builder', body });
     assert.equal(r.status, 200);
     assert.equal(r.json.hardening.agent, 'builder');
-    assert.ok(s.store.listAudit().some(a => a.event === 'hardening_write'));
+    assert.ok(s.store.listAudit().some(a => a.event_type === 'action.executed'));
+    // Revoking back to not_enabled is recorded as enablement.revoked.
+    r = await s.call('POST', '/api/security/requests', { cookie: s.cookies.owner, body: { asset_id: 'service:web', to_state: 'not_enabled', reason: 'Turn it off' } });
+    await s.call('POST', `/api/security/requests/${r.json.request.id}/approve`, { cookie: s.cookies.owner, body: {} });
+    assert.equal(s.store.listAudit()[0].event_type, 'enablement.revoked');
+    assert.equal(s.store.verifyAudit().ok, true);
   } finally { await s.close(); }
 });
 
@@ -296,7 +521,7 @@ test('requests: one pending per asset, requester can cancel, others cannot', () 
   assert.throws(() => store.requestStateChange({ asset_id: 'node:a', to_state: 'monitored', reason: 'x' }, { requestedBy: 'x', via: 'agent_key' }), /reason/);
 });
 
-test('daily snapshots keep one row per day', () => {
+test('daily snapshots keep one row per day with coverage', () => {
   let t = Date.parse('2026-12-05T15:00:00Z');
   const { store } = fresh({ now: () => t });
   store.upsertAsset({ id: 'node:a', name: 'A', type: 'node' }, { recordedBy: 'b' });
@@ -308,6 +533,115 @@ test('daily snapshots keep one row per day', () => {
   assert.equal(tr[0].day, '2026-12-05');
   assert.equal(tr[0].score, null);
   assert.equal(tr[0].coverage, 0);
+  assert.equal(tr[0].check_coverage, null);
+});
+
+// ── Catalog, import and merge ──
+
+const CATALOG_FIXTURE = {
+  schema: 'overclaw.security.catalog/1', catalog_version: '9.9.9', status: 'spec only',
+  asset_types: [{ id: 'linux-host', label: 'Linux host' }, { id: 'website', label: 'Website' }],
+  checks: [
+    { id: 'WEB-01', name: 'TLS', applies_to: ['website'], weight: 9, critical: false, frequency: '6h', frequency_seconds: 21600, soc2: ['CC6.7'], nist_csf: ['PR.DS-02'], nist_ai_rmf: [], source: 'direct', critical_when: 'expired' },
+    { id: 'WEB-09', name: 'Cookies', applies_to: ['website'], weight: 3, frequency: '24h', frequency_seconds: 86400, soc2: ['CC6.1'], nist_csf: [], applies_when: 'has_login=true' },
+    { id: 'HOST-02', name: 'SSH', applies_to: ['linux-host'], weight: 9, critical: true, frequency: '24h', frequency_seconds: 86400, soc2: ['CC6.1'], nist_csf: ['PR.AA-03'] },
+    { id: 'SEC-04', name: 'Store', applies_to: ['all'], weight: 5, frequency: '1d', applies_when: 'store_kind in (alpha, beta)' },
+  ],
+  assets: [
+    { id: 'host-Box1', name: 'Box 1', type: 'linux-host', owner_company: 'Acme', reachable_at: 'ssh box1', tier: 1, in_scope: true, recommended_wave: 1, metadata: { os: 'Ubuntu' } },
+    { id: 'web-site-com', name: 'site.com', type: 'website', tier: 2, in_scope: true, recommended_wave: 2, reachable_at: 'https://site.com/', metadata: { host: 'site.com', has_login: true } },
+    { id: 'web-old-com', name: 'old.com', type: 'website', tier: 3, in_scope: false, recommended_wave: 0, metadata: { host: 'old.com', has_login: false, store_kind: 'beta' } },
+  ],
+  exceptions: [{ id: 'E1', text: 'x', checks_touched: ['HOST-02'] }],
+  active_defense_actions: [{ id: 'AD-01', title: 'Disable password SSH', applies_to_assets: ['host-Box1'], fixes_checks: ['HOST-02'], status: 'proposed_not_built' }],
+};
+
+test('catalog v1 loads checks with SOC 2 and NIST mapping, predicates and frequencies', () => {
+  const cat = normalizeCatalog(CATALOG_FIXTURE, 'test');
+  assert.equal(cat.schema, 'overclaw.security.catalog/1');
+  assert.equal(cat.provisional, true);
+  assert.equal(cat.checks.length, 4);
+  const web = cat.checks.find(c => c.id === 'WEB-01');
+  assert.deepEqual(web.soc2, ['CC6.7']);
+  assert.deepEqual(web.nist_csf, ['PR.DS-02']);
+  assert.equal(web.runner, 'tls_expiry');
+  assert.equal(cat.checks.find(c => c.id === 'SEC-04').frequency_seconds, 86400);
+  assert.equal(cat.assets.length, 3);
+  assert.equal(cat.assets[1].url, 'https://site.com/');
+  const repo = loadCatalog({ hostPath: null });
+  assert.equal(repo.source, 'repo');
+  assert.ok(repo.checks.length >= 10);
+  assert.ok(repo.checks.every(c => c.soc2.length && c.nist_csf.length), 'every shipped check maps to SOC 2 and NIST CSF');
+  assert.equal(repo.assets.length, 0, 'the shipped catalog names no real assets');
+});
+
+test('catalog import adds assets as not enabled, keeps state, and merges duplicates without moving pending requests', () => {
+  const cat = normalizeCatalog(CATALOG_FIXTURE, 'test'); cat.hash = 'h1';
+  const { store } = fresh({ catalog: cat });
+  // Pre-existing inventory: a discovered node, a seeded site with a pending request.
+  store.discoverAsset({ id: 'node:box1', name: 'Box1', type: 'node', last_seen_at: NOW }, { source: 'instance_nodes' });
+  store.upsertAsset({ id: 'app:site', name: 'Site', type: 'app', url: 'https://site.com/' }, { recordedBy: 'b', source: 'synthetics' });
+  const pending = store.requestStateChange({ asset_id: 'app:site', to_state: 'monitored', reason: 'please watch it' }, { requestedBy: 'tester', via: 'agent_key' });
+  let imp = store.importCatalogAssets();
+  assert.equal(imp.created, 3);
+  assert.equal(store.importCatalogAssets().created, 0, 'idempotent');
+  assert.equal(store.listAssets().length, 5);
+  // Merge the discovered node into the catalog host: catalog id kept, discovery source kept.
+  const m = store.mergeAsset('node:box1', 'host-Box1', { actor: 'builder' });
+  assert.equal(m.id, 'host-Box1');
+  assert.equal(m.discovery_source, 'instance_nodes');
+  assert.equal(m.tier, 1);
+  assert.deepEqual(JSON.parse(m.aliases), ['node:box1']);
+  // Rediscovery lands on the merged asset instead of making a duplicate.
+  assert.equal(store.discoverAsset({ id: 'node:box1', name: 'Box1', type: 'node' }, { source: 'instance_nodes' }).created, false);
+  // The pending request's asset cannot be folded away, so merge the other way.
+  assert.throws(() => store.mergeAsset('app:site', 'web-site-com', { actor: 'builder' }), /pending/);
+  const kept = store.mergeAsset('web-site-com', 'app:site', { actor: 'builder' });
+  assert.equal(kept.id, 'app:site');
+  assert.equal(store.getRequest(pending.id).asset_id, 'app:site');
+  assert.equal(store.getRequest(pending.id).status, 'pending');
+  // Re-import refreshes catalog fields onto the kept id through its alias.
+  imp = store.importCatalogAssets();
+  assert.equal(imp.created, 0);
+  const site = store.getAsset('app:site');
+  assert.equal(site.type, 'website');
+  assert.equal(site.tier, 2);
+  assert.equal(site.wave, 2);
+  assert.equal(site.discovery_source, 'synthetics');
+  assert.equal(store.listAssets().length, 3);
+  assert.ok(store.listAssets().every(a => a.state === 'not_enabled'), 'nothing changed state');
+  assert.equal(store.resolveAsset('web-site-com').id, 'app:site');
+  // Predicates: WEB-09 applies only with has_login; SEC-04 only for the listed store kinds.
+  assert.deepEqual(store.applicableChecks(site).map(c => c.id).sort(), ['WEB-01', 'WEB-09']);
+  assert.deepEqual(store.applicableChecks(store.getAsset('web-old-com')).map(c => c.id).sort(), ['SEC-04', 'WEB-01']);
+  // Detail carries the mapping and the catalog actions for the asset.
+  const d = store.assetMetrics(store.getAsset('host-Box1'), { detail: true });
+  assert.deepEqual(d.checks.map(c => [c.check_id, c.soc2[0], c.nist_csf[0]]), [['HOST-02', 'CC6.1', 'PR.AA-03']]);
+  assert.equal(d.actions[0].id, 'AD-01');
+  // Out-of-scope assets are left out of coverage.
+  assert.equal(store.portfolio().totals.in_scope, 2);
+  const events = store.listAudit().map(a => a.event_type);
+  assert.equal(events.filter(e => e === 'asset.merged').length, 2);
+  assert.equal(events.filter(e => e === 'catalog.loaded').length, 1);
+  assert.equal(store.verifyAudit().ok, true);
+});
+
+test('audit chain covers rows written before the chain existed and detects tampering', () => {
+  const { brain, store } = fresh();
+  // A row in the old format (no hash), as written by the first release.
+  brain.db.prepare(`INSERT INTO security_audit (id, ts, event, asset_id, actor, actor_via, state_after) VALUES ('aud-old-1', ?, 'asset_added', 'node:a', 'seed', 'agent_key', 'not_enabled')`).run(NOW);
+  store.upsertAsset({ id: 'node:a', name: 'A', type: 'node' }, { recordedBy: 'b' });
+  let v = store.verifyAudit();
+  assert.equal(v.ok, true);
+  assert.equal(v.legacy_rows, 1);
+  const recs = store.exportAudit();
+  assert.equal(recs[0].event_type, 'asset.added');
+  assert.equal(recs[1].prev_hash, recs[0].hash);
+  // Tamper below the trigger (drop it, edit, restore) and the chain breaks.
+  brain.db.exec('DROP TRIGGER security_audit_no_update');
+  brain.db.prepare("UPDATE security_audit SET actor = 'mallory' WHERE id = 'aud-old-1'").run();
+  v = store.verifyAudit();
+  assert.equal(v.ok, false);
 });
 
 // ── Discovery and probes ──
@@ -333,45 +667,68 @@ test('discovery builds nodes and platforms from instance nodes, registry and hea
   assert.ok(store.listAssets().every(a => a.state === 'not_enabled'));
 });
 
-test('probe evaluation: unreachable is unknown, never fail', () => {
+test('probe evaluation follows the catalog thresholds; unreachable is unknown, never fail', () => {
   const now = Date.parse('2026-12-05T00:00:00Z');
   const ok = evaluate({ host: 'a.example', now,
     tlsRes: { ok: true, authorized: true, validTo: now + 20 * 864e5, issuer: 'CA' },
-    httpRes: { ok: true, status: 200, finalUrl: 'https://a.example/', headers: { 'strict-transport-security': 'max-age=31536000', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY' } } });
-  const by = Object.fromEntries(ok.map(r => [r.check_id, r.status]));
-  assert.deepEqual(by, { tls_valid: 'pass', tls_expiry: 'warn', hdr_hsts: 'pass', hdr_nosniff: 'pass', hdr_frame: 'pass', hdr_csp: 'fail', hdr_referrer: 'warn' });
-  const down = evaluate({ host: 'a.example', now, tlsRes: { ok: false, error: 'ETIMEDOUT' }, httpRes: { ok: false, error: 'timeout' } });
-  assert.ok(down.every(r => r.status === 'unknown'));
+    plainRes: { ok: true, status: 301, location: 'https://a.example/' },
+    httpRes: { ok: true, status: 200, finalUrl: 'https://a.example/', headers: { 'strict-transport-security': 'max-age=15552000', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', server: 'nginx/1.18.0' } } });
+  const by = Object.fromEntries(Object.entries(ok).map(([k, v]) => [k, v.status]));
+  assert.deepEqual(by, { tls_expiry: 'warn', https_redirect: 'pass', hsts: 'warn', security_headers: 'warn', version_disclosure: 'fail' });
+  const down = evaluate({ host: 'a.example', now, tlsRes: { ok: false, error: 'ETIMEDOUT' }, httpRes: { ok: false, error: 'timeout' }, plainRes: { ok: false, error: 'timeout' } });
+  assert.ok(Object.values(down).every(r => r.status === 'unknown'));
   const expired = evaluate({ host: 'a.example', now, tlsRes: { ok: true, authorized: false, authError: 'CERT_HAS_EXPIRED', expired: true }, httpRes: { ok: false, error: 'CERT_HAS_EXPIRED' } });
-  assert.equal(expired.find(r => r.check_id === 'tls_valid').status, 'fail');
-  assert.equal(expired.find(r => r.check_id === 'tls_expiry').status, 'fail');
+  assert.equal(expired.tls_expiry.status, 'fail');
+  assert.equal(expired.tls_expiry.critical, true);
+  const plain = evaluate({ host: 'a.example', now, tlsRes: null, httpRes: null, plainRes: { ok: true, status: 200 } });
+  assert.equal(plain.https_redirect.status, 'fail');
+  const closed = evaluate({ host: 'a.example', now, tlsRes: null, httpRes: null, plainRes: { ok: false, error: 'ECONNREFUSED' } });
+  assert.equal(closed.https_redirect.status, 'pass');
 });
 
-test('probes only touch enabled https assets', async () => {
+test('probes only touch enabled assets and store catalog check ids', async () => {
   const { store } = fresh();
   store.upsertAsset({ id: 'service:on', name: 'On', type: 'service', url: 'https://on.example/' }, { recordedBy: 'b' });
   store.upsertAsset({ id: 'service:off', name: 'Off', type: 'service', url: 'https://off.example/' }, { recordedBy: 'b' });
-  const rq = store.requestStateChange({ asset_id: 'service:on', to_state: 'monitored', reason: 'enable it please' }, { requestedBy: 'b', via: 'agent_key' });
-  store.approveRequest(rq.id, { decidedBy: 'owner', via: 'owner_session' });
+  enable(store, 'service:on');
   const touched = [];
   const deps = {
     tlsInfo: async (h) => { touched.push(h); return { ok: true, authorized: true, validTo: Date.now() + 90 * 864e5 }; },
     headOf: async (u) => ({ ok: true, status: 200, finalUrl: u, headers: { 'strict-transport-security': 'max-age=31536000' } }),
+    httpPlain: async () => ({ ok: true, status: 301, location: 'https://on.example/' }),
   };
   const r = await runProbes(store, deps);
   assert.deepEqual(touched, ['on.example']);
   assert.equal(r.probed, 1);
-  assert.equal(r.stored, 7);
-  assert.ok(store.portfolio().score > 0);
+  // 5 web runners plus the enablement integrity check on a service.
+  assert.equal(r.stored, 6);
+  assert.deepEqual(r.failing, ['service:on'], 'security_headers 1 of 5 is a fail and gets a confirming read');
+  const d = store.assetMetrics(store.getAsset('service:on'), { detail: true });
+  assert.equal(d.checks.find(c => c.check_id === 'OC-01').status, 'pass');
+  assert.equal(d.checks.find(c => c.check_id === 'WEB-01').status, 'pass');
+  const f = store.portfolio().findings.find(x => x.check_id === 'WEB-05');
+  assert.equal(f.alertable, false, 'one read is not enough to alert');
+  // A short-frequency run touches only frequent checks.
+  const r2 = await runProbes(store, deps, { maxFrequencySeconds: 3600 });
+  assert.equal(r2.stored, 1);
 });
 
-test('catalog is data-driven and marked provisional', () => {
-  assert.equal(CATALOG.provisional, true);
-  const cats = new Set(CATALOG.checks.map(c => c.category));
-  for (const c of ['patches', 'network', 'tls', 'auth', 'secrets', 'backups', 'dependencies', 'logging', 'http_headers']) assert.ok(cats.has(c), c);
-  const n = normalizeCatalog({ checks: [{ id: 'x', weight: -1 }, { id: 'x' }, { id: 'Bad Id' }] }, 'test');
-  assert.equal(n.checks.length, 1);
-  assert.equal(n.checks[0].weight, 1);
+test('enablement integrity fails when an enabled asset has no matching approval', () => {
+  const { brain, store } = fresh();
+  store.upsertAsset({ id: 'node:a', name: 'A', type: 'node' }, { recordedBy: 'b' });
+  enable(store, 'node:a');
+  assert.equal(enablementIntegrity(store).status, 'pass');
+  brain.db.prepare("UPDATE security_assets SET state = 'active_defense' WHERE id = 'node:a'").run();
+  const r = enablementIntegrity(store);
+  assert.equal(r.status, 'fail');
+  assert.match(r.evidence, /node:a/);
+});
+
+test('the security view does not read the stale swarm posture flags', () => {
+  for (const f of ['lib/security.js', 'lib/securityProbe.js', 'lib/securityRoutes.js', 'views/security-portfolio.ejs']) {
+    const text = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    for (const flag of ['billGuard', 'lexGuard', 'accessPolicyExists', 'heartbeatActive', 'swarm-posture']) assert.ok(!text.includes(flag), `${f} mentions ${flag}`);
+  }
 });
 
 test('portfolio read works for a viewer and reports who can approve', async () => {
@@ -388,5 +745,13 @@ test('portfolio read works for a viewer and reports who can approve', async () =
     assert.equal(r.json.viewer.canApprove, false);
     r = await s.call('GET', '/api/security/portfolio', {});
     assert.equal(r.status, 401);
+    r = await s.call('GET', '/api/security/score', { cookie: s.cookies.viewer });
+    assert.equal(r.status, 200);
+    assert.ok('coverage_detail' in r.json);
+    r = await s.call('GET', '/api/security/assets/service:web', { cookie: s.cookies.viewer });
+    assert.equal(r.status, 200);
+    assert.ok(r.json.asset.checks.every(c => Array.isArray(c.soc2) && Array.isArray(c.nist_csf)));
+    r = await s.call('GET', '/api/security/audit/verify', { cookie: s.cookies.viewer });
+    assert.equal(r.json.chain.ok, true);
   } finally { await s.close(); }
 });
