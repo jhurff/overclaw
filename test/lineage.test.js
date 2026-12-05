@@ -99,8 +99,10 @@ test('backfill imports recent task files without scores and is idempotent', () =
   brain.putDoc('03 - Agents/Coordination/Tasks/TASK-20200101-001.md', '---\ntitle: old\ncreated: 2020-01-01\nassigned_to: builder\n---\n', { updatedBy: 'test' });
   const r1 = backfillFromTasks(store, brain, { days: 30 });
   assert.equal(r1.imported, 1);
+  assert.equal(r1.rewritten, 0);
   const r2 = backfillFromTasks(store, brain, { days: 30 });
-  assert.equal(r2.imported, 1);
+  assert.equal(r2.imported, 0);
+  assert.equal(r2.rewritten, 1);
   const ins = store.getInstruction('task:' + id);
   assert.equal(ins.channel, 'typed');
   assert.equal(ins.raw_text, null);
@@ -117,6 +119,71 @@ test('backfill imports recent task files without scores and is idempotent', () =
   assert.equal(r3.imported, 0);
   assert.equal(store.getInstruction('task:' + id), null);
   assert.equal(store.getExecution('exec:task:' + id), null);
+});
+
+test('backfill remaps a known agent alias and constructor remaps existing rows', () => {
+  const { brain, store } = fresh();
+  const today = new Date().toISOString().slice(0, 10);
+  const id = 'TASK-' + today.replace(/-/g, '') + '-002';
+  brain.putDoc('03 - Agents/Coordination/Tasks/' + id + '.md', `---\ntask_id: ${id}\ntitle: Old assignee string\nassigned_to: grok-bot-peter\nrequested_by: jimmy\nsource: t2u\nstatus: Done\ncreated: ${today}\n---\n`, { updatedBy: 'test' });
+  const r = backfillFromTasks(store, brain, { days: 30 });
+  assert.equal(r.imported, 1);
+  const exe = store.getExecution('exec:task:' + id);
+  assert.equal(exe.agent, 'peter');
+  // A row written before the alias existed is remapped when the store opens.
+  store.db.prepare("UPDATE lineage_executions SET agent = 'grok-bot-peter' WHERE id = ?").run(exe.id);
+  const { store: again } = { store: new (require('../lib/lineage').LineageStore)(brain.db) };
+  assert.equal(again.getExecution(exe.id).agent, 'peter');
+  assert.equal(store.summary({}).byAgent.peter.total, 1);
+  assert.equal(store.summary({}).byAgent['grok-bot-peter'], undefined);
+});
+
+test('summary friction counts follow the channel filter; unknown values are rejected', () => {
+  const { store } = fresh();
+  store.upsertInstruction({ id: 'i-voice', channel: 'voice', raw_text: 'said one thing' }, { recordedBy: 'owner' });
+  store.upsertInstruction({ id: 'i-typed', channel: 'typed', raw_text: 'typed one thing' }, { recordedBy: 'owner' });
+  store.upsertExecution({ id: 'e-voice', instruction_id: 'i-voice', title: 'voice work' }, { recordedBy: 'builder' });
+  store.upsertExecution({ id: 'e-typed', instruction_id: 'i-typed', title: 'typed work' }, { recordedBy: 'builder' });
+  store.addFriction({ execution_id: 'e-voice', kind: 'confusion', what: 'misheard' }, { recordedBy: 'builder' });
+  store.addFriction({ execution_id: 'e-typed', kind: 'conflict', what: 'two asks' }, { recordedBy: 'builder' });
+  const all = store.summary({});
+  assert.equal(all.friction.confusion, 1);
+  assert.equal(all.friction.conflict, 1);
+  const voice = store.summary({ channel: 'voice' });
+  assert.equal(voice.all.total, 1);
+  assert.equal(voice.friction.confusion, 1);
+  assert.equal(voice.friction.conflict, 0);
+  assert.equal(voice.instructionsByChannel.voice, 1);
+  assert.equal(voice.instructionsByChannel.typed, undefined);
+  assert.throws(() => store.summary({ channel: 'email' }), /channel must be one of/);
+  assert.throws(() => store.listRoots({ channel: 'foo' }), /channel must be one of/);
+  assert.throws(() => store.listFriction({ channel: 'bar' }), /channel must be one of/);
+});
+
+test('delete removes exact ids and their children and leaves everything else', () => {
+  const { store } = fresh();
+  store.upsertInstruction({ id: 'keep-root', channel: 'typed', raw_text: 'keep' }, { recordedBy: 'a' });
+  store.upsertExecution({ id: 'keep-exe', instruction_id: 'keep-root' }, { recordedBy: 'a' });
+  store.addFriction({ id: 'keep-frc', execution_id: 'keep-exe', kind: 'conflict', what: 'keep me' }, { recordedBy: 'a' });
+  store.upsertInstruction({ id: 'qa-root', channel: 'voice', raw_text: 'test root' }, { recordedBy: 'a' });
+  store.upsertInstruction({ id: 'qa-hop', parent_id: 'qa-root', channel: 'relayed', raw_text: 'test hop' }, { recordedBy: 'a' });
+  store.upsertExecution({ id: 'qa-exe', instruction_id: 'qa-hop' }, { recordedBy: 'a' });
+  store.upsertExecution({ id: 'qa-sub', parent_id: 'qa-exe' }, { recordedBy: 'a' });
+  store.addFriction({ id: 'qa-frc-1', execution_id: 'qa-exe', kind: 'conflict', what: 't1' }, { recordedBy: 'a' });
+  store.addFriction({ id: 'qa-frc-2', execution_id: 'qa-sub', kind: 'confusion', what: 't2' }, { recordedBy: 'a' });
+  assert.throws(() => store.deleteRecords(['qa-root*']), /each id must/);
+  const out = store.deleteRecords(['qa-root', 'qa-hop', 'qa-exe', 'qa-sub', 'qa-frc-1', 'qa-frc-2']);
+  assert.deepEqual(out.deleted.instructions, ['qa-hop', 'qa-root']);
+  assert.deepEqual(out.deleted.executions, ['qa-exe', 'qa-sub']);
+  assert.deepEqual(out.deleted.friction, ['qa-frc-1', 'qa-frc-2']);
+  assert.equal(out.missing.length, 0);
+  assert.ok(store.getInstruction('keep-root'));
+  assert.ok(store.getExecution('keep-exe'));
+  assert.equal(store.listFriction({}).length, 1);
+  assert.equal(store.listFriction({})[0].id, 'keep-frc');
+  const again = store.deleteRecords(['qa-root']);
+  assert.deepEqual(again.missing, ['qa-root']);
+  assert.equal(again.deleted.instructions.length, 0);
 });
 
 test('lineage code never touches alerts, heartbeats or notifiers', () => {
@@ -161,6 +228,16 @@ test('write API needs the key and X-Agent-Name; reads return the tree', async ()
     assert.equal(fr.friction.length, 1);
     const sum = await (await fetch(base + '/api/lineage/summary?channel=typed')).json();
     assert.equal(sum.byChannel.typed.distribution[0], 1);
+    r = await fetch(base + '/api/lineage/summary?channel=email');
+    assert.equal(r.status, 400);
+    r = await post('/api/agent/lineage/delete', { ids: ['e1'] }, { Authorization: 'Bearer ' + KEY, 'X-Agent-Name': 'builder' });
+    assert.equal(r.status, 400); // confirm missing
+    r = await post('/api/agent/lineage/delete', { ids: ['e1', 'i1'], confirm: true }, { Authorization: 'Bearer ' + KEY, 'X-Agent-Name': 'builder' });
+    assert.equal(r.status, 200);
+    const deleted = await r.json();
+    assert.deepEqual(deleted.deleted.executions, ['e1']);
+    assert.deepEqual(deleted.deleted.instructions, ['i1']);
+    assert.equal((await fetch(base + '/api/lineage/tree?root=i1')).status, 404);
   } finally {
     server.close();
   }

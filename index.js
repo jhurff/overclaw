@@ -3048,7 +3048,11 @@ try {
 } catch (err) {
   console.warn(`Lineage store init failed: ${err.message}`);
 }
-registerLineageRoutes(app, { store: lineageStore, brainStore, agentAuth: agentApiAuth });
+function lineageDeleteAuth(req, res, next) {
+  if (!MCP_API_KEY) return res.status(503).json({ ok: false, error: 'agent API key is not configured' });
+  return agentApiAuth(req, res, next);
+}
+registerLineageRoutes(app, { store: lineageStore, brainStore, agentAuth: agentApiAuth, deleteAuth: lineageDeleteAuth });
 
 // ---------------------------------------------------------------------------
 // Start the server
