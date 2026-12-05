@@ -204,6 +204,16 @@ hardening fields) passes through the same redaction used for payload previews
 before it is stored. URLs with credentials are refused. The API and view never
 return keys, and the probe sends none.
 
+Host notes, catalog exception text, Active Defense action details (commands,
+rollback, blast radius, preconditions), check how-to text (`reads`, `criteria`,
+`notes`), asset `description` / `verification` / `metadata`, finding
+remediation, hardening write payloads (`change`, `before`, `after`, `rollback`)
+and the same fields on audit records are returned only to the owner signed in
+as admin, with no agent key on the request. Viewers, editors and agent keys
+still see names, tiers, states, scores, coverage, check ids and mappings;
+those fields are omitted and `notes_visible` is false. Posting results is
+unchanged.
+
 ## Example
 
 ```sh
