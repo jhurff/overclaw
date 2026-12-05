@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <%- include('partials/document-head') %>
+  <style>
+    .oc-main-content { overflow:hidden !important; height:calc(100vh - var(--oc-header-height)); }
+    .oc-dashboard-area {
+      display:flex !important; flex-direction:column !important; grid-template-columns:unset !important;
+      overflow-y:auto !important; overflow-x:hidden !important; padding:1rem 1.25rem !important; gap:0 !important;
+    }
+    /* Blueprint 6 dark patterns on the active theme's palette */
+    .bp-top { display:flex; align-items:flex-start; justify-content:space-between; gap:1rem; flex-wrap:wrap; margin-bottom:0.6rem; }
+    .bp-title { font-size:1.1rem; font-weight:700; color:var(--oc-text); margin:0; }
+    .bp-sub { font-size:0.76rem; color:var(--oc-text-muted); margin:0.2rem 0 0; max-width:62rem; }
+    .bp-label { font-family:var(--oc-font-mono); font-size:0.66rem; font-weight:700; text-transform:uppercase; letter-spacing:0.09em; color:var(--oc-text-muted); }
+    .bp-section { margin:1.1rem 0 0.5rem; display:flex; align-items:baseline; gap:0.6rem; flex-wrap:wrap; }
+    .bp-note { font-size:0.68rem; color:var(--oc-text-faint); }
+    .bp-callout { border:1px solid var(--oc-border); border-left:3px solid var(--oc-accent); background:var(--oc-bg-card); border-radius:2px; padding:0.55rem 0.75rem; font-size:0.74rem; color:var(--oc-text-muted); margin-bottom:0.6rem; }
+    .bp-callout b { color:var(--oc-text); }
+    .bp-callout.warning { border-left-color:var(--oc-warning); }
+    .bp-cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:0.5rem; }
+    .bp-card { background:var(--oc-bg-card); border:1px solid var(--oc-border); border-radius:2px; padding:0.6rem 0.8rem; min-width:0; box-shadow:0 0 0 1px rgba(0,0,0,0.2), 0 1px 1px rgba(0,0,0,0.3); }
+    .bp-card .num { font-size:1.6rem; font-weight:800; line-height:1.1; color:var(--oc-text); font-family:var(--oc-font-mono); }
+    .bp-card .sub { font-size:0.66rem; color:var(--oc-text-muted); margin-top:2px; }
+    .bp-card.hero { border-top:2px solid var(--oc-accent); }
+    .bp-grid2 { display:grid; grid-template-columns:1fr 1fr; gap:0.75rem; }
+    @media (max-width: 900px) { .bp-grid2 { grid-template-columns:1fr; } }
+    .bp-panel { background:var(--oc-bg-card); border:1px solid var(--oc-border); border-radius:2px; padding:0.65rem 0.75rem; min-width:0; }
+    .bp-empty { font-size:0.76rem; color:var(--oc-text-muted); padding:0.6rem; border:1px dashed var(--oc-border); border-radius:2px; }
+    .bp-tag { display:inline-block; font-family:var(--oc-font-mono); font-size:0.62rem; font-weight:700; text-transform:uppercase; letter-spacing:0.05em; padding:1px 6px; border-radius:2px; border:1px solid var(--oc-border-strong); color:var(--oc-text); white-space:nowrap; }
+    .st-not_enabled { border-style:dashed; color:var(--oc-text-muted); }
+    .st-monitored { border-color:var(--oc-info); color:var(--oc-info-text); }
+    .st-active_defense { border-color:var(--oc-warning); color:var(--oc-warning-text); }
+    .rs-pass { border-color:var(--oc-success); color:var(--oc-success-text); }
+    .rs-warn { border-color:var(--oc-warning); color:var(--oc-warning-text); }
+    .rs-fail { border-color:var(--oc-danger); color:var(--oc-danger-text); }
+    .rs-unknown, .rs-missing, .rs-stale, .rs-not_applicable { border-style:dashed; color:var(--oc-text-muted); }
+    .bp-btn { font-size:0.72rem; padding:0.2rem 0.65rem; border-radius:2px; border:1px solid var(--oc-border-strong); background:var(--oc-bg-hover, transparent); color:var(--oc-text); cursor:pointer; min-height:28px; }
+    .bp-btn:hover { border-color:var(--oc-accent); }
+    .bp-btn.primary { border-color:var(--oc-accent); background:var(--oc-accent-soft); }
+    .bp-btn.danger { border-color:var(--oc-danger); color:var(--oc-danger-text); }
+    .bp-btn:disabled { opacity:.45; cursor:default; }
+    .bp-select, .bp-input { font-size:0.74rem; background:var(--oc-bg-input); color:var(--oc-text); border:1px solid var(--oc-border-strong); border-radius:2px; padding:0.2rem 0.4rem; min-height:28px; max-width:100%; }
+    .bp-filters { display:flex; flex-wrap:wrap; gap:0.5rem 1rem; align-items:center; margin-bottom:0.5rem; }
+    .bp-chip { font-size:0.72rem; padding:0.2rem 0.6rem; border-radius:2px; border:1px solid var(--oc-border-strong); background:transparent; color:var(--oc-text-muted); cursor:pointer; min-height:28px; }
+    .bp-chip[aria-pressed="true"] { background:var(--oc-accent-soft); border-color:var(--oc-accent); color:var(--oc-text); }
+    .bp-table-wrap { overflow-x:auto; border:1px solid var(--oc-border); border-radius:2px; }
+    table.bp-table { width:100%; border-collapse:collapse; font-size:0.74rem; }
+    .bp-table th { text-align:left; font-family:var(--oc-font-mono); font-size:0.62rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--oc-text-muted); padding:0.4rem 0.55rem; border-bottom:1px solid var(--oc-border-strong); background:var(--oc-bg-sunken); white-space:nowrap; }
+    .bp-table td { padding:0.4rem 0.55rem; border-bottom:1px solid var(--oc-border); color:var(--oc-text); vertical-align:top; }
+    .bp-table tr:nth-child(even) td { background:color-mix(in srgb, var(--oc-bg-card) 70%, transparent); }
+    .bp-table tr.clickable { cursor:pointer; }
+    .bp-table tr.clickable:hover td { background:var(--oc-bg-hover); }
+    .bp-muted { color:var(--oc-text-muted); }
+    .bp-mono { font-family:var(--oc-font-mono); }
+    .bp-score { font-family:var(--oc-font-mono); font-weight:800; }
+    .bp-bar { display:flex; height:8px; border-radius:2px; overflow:hidden; background:var(--oc-bg-sunken); border:1px solid var(--oc-border); min-width:60px; }
+    .bp-bar span { display:block; height:100%; }
+    .b-pass { background:var(--oc-success); } .b-warn { background:var(--oc-warning); } .b-fail { background:var(--oc-danger); } .b-gap { background:repeating-linear-gradient(45deg, var(--oc-border) 0 4px, transparent 4px 8px); }
+    .bp-list { display:flex; flex-direction:column; gap:0.4rem; }
+    .bp-item { background:var(--oc-bg-card); border:1px solid var(--oc-border); border-radius:2px; padding:0.5rem 0.65rem; font-size:0.74rem; min-width:0; overflow-wrap:anywhere; }
+    .bp-item .row { display:flex; flex-wrap:wrap; gap:0.4rem; align-items:center; color:var(--oc-text-muted); font-size:0.68rem; }
+    .bp-item .txt { color:var(--oc-text); margin-top:0.25rem; }
+    .bp-item .actions { display:flex; gap:0.4rem; margin-top:0.4rem; flex-wrap:wrap; }
+    .bp-trend .sw { display:inline-block; width:10px; height:10px; border-radius:2px; vertical-align:middle; margin-right:3px; }
+    .bp-trend svg { width:100%; height:90px; display:block; }
+    .bp-detail h3 { font-size:0.9rem; margin:0 0 0.3rem; color:var(--oc-text); }
+    .bp-kv { display:grid; grid-template-columns:max-content 1fr; gap:0.15rem 0.75rem; font-size:0.72rem; margin:0.4rem 0; }
+    .bp-kv dt { color:var(--oc-text-muted); } .bp-kv dd { margin:0; color:var(--oc-text); overflow-wrap:anywhere; }
+    .bp-msg { font-size:0.74rem; margin-top:0.4rem; min-height:1em; }
+    .bp-msg.err { color:var(--oc-danger-text); } .bp-msg.ok { color:var(--oc-success-text); }
+    dialog.bp-dialog { background:var(--oc-bg-elevated, var(--oc-bg-card)); color:var(--oc-text); border:1px solid var(--oc-border-strong); border-radius:2px; padding:0.9rem 1rem; max-width:min(92vw, 30rem); width:100%; }
+    dialog.bp-dialog::backdrop { background:rgba(0,0,0,0.6); }
+    .bp-dialog h2 { font-size:0.95rem; margin:0 0 0.5rem; }
+    .bp-dialog label { display:block; font-size:0.72rem; color:var(--oc-text-muted); margin:0.5rem 0 0.2rem; }
+    .bp-dialog textarea, .bp-dialog select { width:100%; box-sizing:border-box; }
+    .bp-dialog .actions { display:flex; gap:0.5rem; justify-content:flex-end; margin-top:0.8rem; }
+  </style>
+</head>
+<body>
+  <%- include('partials/app-header') %>
+  <div class="oc-main-content">
+    <%- include('partials/sidebar', { currentPath: '/security' }) %>
+    <main class="oc-dashboard-area" id="sp-root">
+      <%- include('partials/security-tabs', { active: 'portfolio' }) %>
+      <div class="bp-top">
+        <div>
+          <h1 class="bp-title">🛡️ Portfolio Security</h1>
+          <p class="bp-sub">Every node and service the swarm runs on or deploys to. Each asset is Not enabled, Monitored (read-only checks, scored from its shape) or Active Defense (hardening writes allowed). Any change of state takes effect only after the owner approves it here, and every step is kept in the audit log.</p>
+        </div>
+        <span class="bp-label" id="sp-updated"></span>
+      </div>
+
+      <div class="bp-callout" id="sp-callout"></div>
+
+      <div class="bp-cards" id="sp-cards"></div>
+
+      <div class="bp-grid2">
+        <div>
+          <div class="bp-section"><span class="bp-label">Trend</span><span class="bp-note">One snapshot per day: score and coverage</span></div>
+          <div class="bp-panel bp-trend" id="sp-trend"></div>
+        </div>
+        <div>
+          <div class="bp-section"><span class="bp-label">Pending approvals</span><span class="bp-note" id="sp-approve-note"></span></div>
+          <div class="bp-list" id="sp-requests"></div>
+        </div>
+      </div>
+
+      <div class="bp-section"><span class="bp-label">Assets</span><span class="bp-note">Not enabled assets show unmonitored and never get a score.</span></div>
+      <div class="bp-filters" role="group" aria-label="Asset filters">
+        <div id="sp-state-chips"></div>
+        <label class="bp-label" for="sp-type">Type</label>
+        <select id="sp-type" class="bp-select"><option value="">All types</option></select>
+        <label class="bp-label" for="sp-q">Find</label>
+        <input id="sp-q" class="bp-input" type="search" placeholder="Name, owner or host">
+      </div>
+      <div class="bp-table-wrap">
+        <table class="bp-table" aria-label="Assets">
+          <thead><tr><th>Asset</th><th>Type</th><th>Runs</th><th>Owner</th><th>Source</th><th>Last seen</th><th>State</th><th>Score</th><th>Checks</th><th></th></tr></thead>
+          <tbody id="sp-assets"></tbody>
+        </table>
+      </div>
+
+      <div class="bp-grid2">
+        <div>
+          <div class="bp-section"><span class="bp-label">Findings</span><span class="bp-note">Current results on enabled assets only. Alertable means a verified, current fail with a fix.</span></div>
+          <div class="bp-list" id="sp-findings"></div>
+        </div>
+        <div>
+          <div class="bp-section"><span class="bp-label">Asset detail</span></div>
+          <div class="bp-panel bp-detail" id="sp-detail"><div class="bp-empty">Select an asset.</div></div>
+        </div>
+      </div>
+
+      <div class="bp-section">
+        <span class="bp-label">Audit log</span>
+        <span class="bp-note">Append-only. Nothing in OverClaw edits or deletes it.</span>
+        <a class="bp-btn" href="/api/security/audit/export?format=csv">Export CSV</a>
+        <a class="bp-btn" href="/api/security/audit/export?format=json">Export JSON</a>
+      </div>
+      <div class="bp-table-wrap">
+        <table class="bp-table" aria-label="Audit log">
+          <thead><tr><th>When</th><th>Event</th><th>Asset</th><th>Requested by</th><th>Approver</th><th>Before</th><th>After</th><th>Reason</th></tr></thead>
+          <tbody id="sp-audit"></tbody>
+        </table>
+      </div>
+
+      <div class="bp-section"><span class="bp-label">Active Defense writes</span><span class="bp-note">Gated record of hardening changes (asset, change, agent, before, after, rollback). No write actions ship in this version.</span></div>
+      <div class="bp-list" id="sp-hardening"></div>
+
+      <div class="bp-section"><span class="bp-label">Check catalog</span><span class="bp-note" id="sp-catalog-note"></span></div>
+      <div class="bp-table-wrap">
+        <table class="bp-table" aria-label="Check catalog">
+          <thead><tr><th>Check</th><th>Category</th><th>Weight</th><th>Run by</th><th>Applies to</th><th>Fresh for</th></tr></thead>
+          <tbody id="sp-catalog"></tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <dialog class="bp-dialog" id="sp-req-dialog">
+    <form method="dialog" id="sp-req-form">
+      <h2>Request a security state change</h2>
+      <div class="bp-muted" id="sp-req-asset" style="font-size:0.76rem"></div>
+      <label for="sp-req-to">New state</label>
+      <select id="sp-req-to" class="bp-select">
+        <option value="monitored">Monitored (read-only checks)</option>
+        <option value="active_defense">Active Defense (hardening writes allowed)</option>
+        <option value="not_enabled">Not enabled</option>
+      </select>
+      <label for="sp-req-reason">Reason (kept in the audit log)</label>
+      <textarea id="sp-req-reason" class="bp-input" rows="3" maxlength="500" required></textarea>
+      <div class="bp-msg" id="sp-req-msg"></div>
+      <div class="actions"><button type="button" class="bp-btn" id="sp-req-cancel">Cancel</button><button type="submit" class="bp-btn primary" id="sp-req-send">File request</button></div>
+    </form>
+  </dialog>
+
+  <dialog class="bp-dialog" id="sp-dec-dialog">
+    <form method="dialog" id="sp-dec-form">
+      <h2 id="sp-dec-title">Approve change</h2>
+      <div id="sp-dec-body" style="font-size:0.76rem"></div>
+      <label for="sp-dec-note">Note (optional, kept in the audit log)</label>
+      <textarea id="sp-dec-note" class="bp-input" rows="2" maxlength="500"></textarea>
+      <div class="bp-msg" id="sp-dec-msg"></div>
+      <div class="actions"><button type="button" class="bp-btn" id="sp-dec-cancel">Cancel</button><button type="submit" class="bp-btn primary" id="sp-dec-send">Approve</button></div>
+    </form>
+  </dialog>
+
+<script>
+(function () {
+  const STATE_LABEL = { not_enabled: 'Not enabled', monitored: 'Monitored', active_defense: 'Active Defense' };
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const when = (ms) => ms ? new Date(ms).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET' : 'never';
+  const stTag = (s) => '<span class="bp-tag st-' + esc(s) + '">' + esc(STATE_LABEL[s] || s) + '</span>';
+  const rsTag = (s) => '<span class="bp-tag rs-' + esc(s) + '">' + esc(String(s).replace('_', ' ')) + '</span>';
+  const ui = { state: '', selected: '', data: null, decide: null, reqAsset: null };
+
+  async function getJson(url) {
+    const r = await fetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+    if (!r.ok) throw new Error(url + ' ' + r.status);
+    return r.json();
+  }
+  async function postJson(url, body) {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body || {}) });
+    let j = {}; try { j = await r.json(); } catch (e) { j = {}; }
+    if (!r.ok || j.ok === false) throw new Error(j.error || j.reason || ('HTTP ' + r.status));
+    return j;
+  }
+
+  function checkBar(a) {
+    if (!a.enabled) return '<span class="bp-muted">unmonitored</span>';
+    const c = a.counts || {};
+    const total = a.applicable_checks || 1;
+    const seg = (n, cls, label) => n ? '<span class="' + cls + '" style="width:' + (100 * n / total) + '%" title="' + label + ': ' + n + '"></span>' : '';
+    const gap = (c.missing || 0) + (c.stale || 0) + (c.unknown || 0);
+    return '<div class="bp-bar">' + seg(c.pass, 'b-pass', 'pass') + seg(c.warn, 'b-warn', 'warn') + seg(c.fail, 'b-fail', 'fail') + seg(gap, 'b-gap', 'no current result') + '</div>'
+      + '<div class="bp-muted bp-mono" style="font-size:0.62rem;margin-top:2px">' + (c.pass || 0) + ' pass · ' + (c.warn || 0) + ' warn · ' + (c.fail || 0) + ' fail · ' + gap + ' open</div>';
+  }
+
+  function renderCards(p) {
+    const t = p.totals;
+    const cards = [
+      ['Portfolio score', p.score === null ? 'none yet' : p.score, p.score === null ? p.score_basis : 'of 100 · ' + t.scored + ' scored asset' + (t.scored === 1 ? '' : 's'), 'hero'],
+      ['Coverage', p.coverage + '%', t.enabled + ' of ' + t.assets + ' assets enabled', 'hero'],
+      ['Monitored', t.monitored, 'read-only checks', ''],
+      ['Active Defense', t.active_defense, 'hardening writes allowed', ''],
+      ['Not enabled', t.not_enabled, 'unmonitored', ''],
+      ['Pending approvals', p.pending_requests, 'need the owner', ''],
+      ['Findings', p.findings.length, p.alertable + ' alertable', ''],
+    ];
+    $('sp-cards').innerHTML = cards.map((c) => '<div class="bp-card ' + c[3] + '"><div class="bp-label">' + esc(c[0]) + '</div><div class="num">' + esc(c[1]) + '</div><div class="sub">' + esc(c[2]) + '</div></div>').join('');
+    const cat = p.catalog || {};
+    $('sp-callout').className = 'bp-callout' + (cat.provisional ? ' warning' : '');
+    $('sp-callout').innerHTML = '<b>Approval:</b> enabling, upgrading or downgrading an asset is a request until the owner approves it on this page while signed in. Agents can request, never approve.'
+      + (cat.provisional ? ' <b>Weights are provisional</b> pending the security owner\'s review (catalog ' + esc(cat.version) + ').' : '');
+  }
+
+  function renderTrend(rows) {
+    if (!rows.length) { $('sp-trend').innerHTML = '<div class="bp-empty">No snapshots yet. The first one is taken within a minute of startup.</div>'; return; }
+    const W = 600, H = 90, pad = 6;
+    const x = (i) => rows.length === 1 ? W / 2 : pad + (i * (W - 2 * pad)) / (rows.length - 1);
+    const y = (v) => H - pad - (v * (H - 2 * pad)) / 100;
+    const line = (key, color) => {
+      const pts = rows.map((r, i) => r[key] === null ? null : x(i) + ',' + y(r[key])).filter(Boolean);
+      if (!pts.length) return '';
+      return '<polyline fill="none" stroke="' + color + '" stroke-width="2" points="' + pts.join(' ') + '"/>' + pts.map((p) => '<circle r="2.5" fill="' + color + '" cx="' + p.split(',')[0] + '" cy="' + p.split(',')[1] + '"/>').join('');
+    };
+    const last = rows[rows.length - 1];
+    $('sp-trend').innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Score and coverage trend">'
+      + '<line x1="0" x2="' + W + '" y1="' + y(50) + '" y2="' + y(50) + '" stroke="var(--oc-border)" stroke-dasharray="3 4"/>'
+      + line('coverage', 'var(--oc-info)') + line('score', 'var(--oc-accent)') + '</svg>'
+      + '<div class="bp-note"><i class="sw" style="background:var(--oc-accent)"></i> score ' + (last.score === null ? 'none yet' : last.score) + ' · <i class="sw" style="background:var(--oc-info)"></i> coverage ' + last.coverage + '% · ' + rows.length + ' day' + (rows.length === 1 ? '' : 's') + ' · from ' + esc(rows[0].day) + '</div>';
+  }
+
+  function renderRequests(list, viewer) {
+    $('sp-approve-note').textContent = viewer.canApprove ? 'You can approve or reject these.' : 'Only the owner, signed in, can approve.';
+    if (!list.length) { $('sp-requests').innerHTML = '<div class="bp-empty">Nothing waiting.</div>'; return; }
+    const names = new Map((ui.data.assets || []).map((a) => [a.id, a.name]));
+    $('sp-requests').innerHTML = list.map((r) => '<div class="bp-item"><div class="row">' + stTag(r.from_state) + ' → ' + stTag(r.to_state)
+      + '<span>' + esc(names.get(r.asset_id) || r.asset_id) + '</span><span>by ' + esc(r.requested_by) + ' (' + esc(r.requested_via === 'agent_key' ? 'agent' : 'signed in') + ')</span><span>' + esc(when(r.requested_at)) + '</span></div>'
+      + '<div class="txt">' + esc(r.reason) + '</div>'
+      + (viewer.canApprove ? '<div class="actions"><button type="button" class="bp-btn primary" data-act="approve" data-id="' + esc(r.id) + '">Approve</button><button type="button" class="bp-btn danger" data-act="reject" data-id="' + esc(r.id) + '">Reject</button></div>' : '')
+      + '</div>').join('');
+    $('sp-requests').querySelectorAll('button[data-act]').forEach((b) => b.addEventListener('click', () => openDecide(b.dataset.act, list.find((r) => r.id === b.dataset.id))));
+  }
+
+  function renderAssets() {
+    const p = ui.data; const v = p.viewer;
+    const type = $('sp-type').value; const q = $('sp-q').value.trim().toLowerCase();
+    const rows = p.assets.filter((a) => (!ui.state || (ui.state === 'enabled' ? a.enabled : !a.enabled)) && (!type || a.type === type)
+      && (!q || [a.name, a.owner, a.host, a.provider, a.id].join(' ').toLowerCase().includes(q)));
+    if (!rows.length) { $('sp-assets').innerHTML = '<tr><td colspan="10" class="bp-muted">No assets match.</td></tr>'; return; }
+    $('sp-assets').innerHTML = rows.map((a) => '<tr class="clickable" data-id="' + esc(a.id) + '"><td><b>' + esc(a.name) + '</b><div class="bp-muted bp-mono" style="font-size:0.62rem">' + esc(a.url || a.host || a.id) + '</div></td>'
+      + '<td>' + esc(a.type) + '</td><td>' + esc(a.role === 'agent_runtime' ? 'agents' : a.role === 'both' ? 'agents + apps' : 'apps') + '</td><td>' + esc(a.owner || 'unassigned') + '</td>'
+      + '<td>' + esc(a.discovery_source) + '</td><td>' + esc(when(a.last_seen_at)) + '</td><td>' + stTag(a.state) + '</td>'
+      + '<td class="bp-score">' + (a.enabled ? (a.score === null ? '<span class="bp-muted">awaiting checks</span>' : esc(a.score)) : '<span class="bp-muted">unmonitored</span>') + '</td>'
+      + '<td>' + checkBar(a) + '</td>'
+      + '<td>' + (v.canRequest ? '<button type="button" class="bp-btn" data-req="' + esc(a.id) + '">Change</button>' : '') + '</td></tr>').join('');
+    $('sp-assets').querySelectorAll('tr.clickable').forEach((tr) => tr.addEventListener('click', (e) => { if (e.target.closest('button')) return; ui.selected = tr.dataset.id; loadDetail(); }));
+    $('sp-assets').querySelectorAll('button[data-req]').forEach((b) => b.addEventListener('click', () => openRequest(p.assets.find((a) => a.id === b.dataset.req))));
+  }
+
+  function renderFindings(list) {
+    if (!list.length) { $('sp-findings').innerHTML = '<div class="bp-empty">No current findings on enabled assets.</div>'; return; }
+    $('sp-findings').innerHTML = list.slice(0, 100).map((f) => '<div class="bp-item"><div class="row">' + rsTag(f.status) + (f.alertable ? '<span class="bp-tag rs-fail">alertable</span>' : '')
+      + '<span>' + esc(f.asset_name) + '</span><span>' + esc(f.title) + '</span><span>' + esc(when(f.observed_at)) + '</span><span>' + esc(f.source === 'overclaw_probe' ? 'OverClaw probe' : 'agent') + '</span></div>'
+      + '<div class="txt">' + esc(f.evidence || '') + '</div>' + (f.remediation ? '<div class="row" style="margin-top:0.25rem">Fix: ' + esc(f.remediation) + '</div>' : '') + '</div>').join('');
+  }
+
+  function renderCatalog(cat) {
+    $('sp-catalog-note').textContent = (cat.provisional ? 'Provisional weights pending security owner review. ' : '') + 'Version ' + cat.version + ', loaded from the ' + cat.source + ' copy.';
+    $('sp-catalog').innerHTML = cat.checks.map((c) => '<tr><td><b>' + esc(c.title) + '</b><div class="bp-muted bp-mono" style="font-size:0.62rem">' + esc(c.id) + '</div></td><td>' + esc(c.category) + '</td><td class="bp-mono">' + esc(c.weight) + '</td><td>' + esc(c.source === 'overclaw_probe' ? 'OverClaw probe' : 'agent report') + '</td><td>' + esc(c.applies_to.join(', ')) + '</td><td class="bp-mono">' + esc(c.max_age_hours) + 'h</td></tr>').join('');
+  }
+
+  function renderAudit(rows) {
+    if (!rows.length) { $('sp-audit').innerHTML = '<tr><td colspan="8" class="bp-muted">No audit entries.</td></tr>'; return; }
+    $('sp-audit').innerHTML = rows.slice(0, 200).map((r) => '<tr><td class="bp-mono">' + esc(when(r.ts)) + '</td><td>' + esc(r.event.replace(/_/g, ' ')) + '</td><td>' + esc(r.asset_id || '') + '</td><td>' + esc(r.requested_by || (r.event.startsWith('state') ? '' : r.actor)) + '</td><td>' + esc(r.approver || '') + '</td><td>' + (r.state_before ? stTag(r.state_before) : '') + '</td><td>' + (r.state_after ? stTag(r.state_after) : '') + '</td><td>' + esc(r.reason || '') + '</td></tr>').join('');
+  }
+
+  function renderHardening(rows) {
+    if (!rows.length) { $('sp-hardening').innerHTML = '<div class="bp-empty">None. Only Active Defense assets can record hardening writes, and no write actions exist yet.</div>'; return; }
+    $('sp-hardening').innerHTML = rows.map((h) => '<div class="bp-item"><div class="row"><span>' + esc(h.asset_id) + '</span><span>' + esc(h.agent) + '</span><span>' + esc(when(h.created_at)) + '</span></div><div class="txt">' + esc(h.change) + '</div>'
+      + '<dl class="bp-kv"><dt>Before</dt><dd>' + esc(h.before) + '</dd><dt>After</dt><dd>' + esc(h.after) + '</dd><dt>Rollback</dt><dd>' + esc(h.rollback) + '</dd></dl></div>').join('');
+  }
+
+  async function loadDetail() {
+    if (!ui.selected) return;
+    try {
+      const d = await getJson('/api/security/assets/' + encodeURIComponent(ui.selected));
+      const a = d.asset;
+      const checks = a.enabled
+        ? (a.checks.length ? '<table class="bp-table"><thead><tr><th>Check</th><th>Result</th><th>Seen</th><th>Evidence</th></tr></thead><tbody>'
+          + a.checks.map((c) => '<tr><td>' + esc(c.title) + '</td><td>' + rsTag(c.current === false && c.status !== 'missing' ? 'stale' : c.status) + '</td><td class="bp-mono">' + esc(c.observed_at ? when(c.observed_at) : '') + '</td><td>' + esc(c.evidence || '') + '</td></tr>').join('') + '</tbody></table>'
+          : '<div class="bp-empty">No checks apply to this type.</div>')
+        : '<div class="bp-empty">Unmonitored. No checks run and no score is shown until the owner approves Monitored or Active Defense.</div>';
+      $('sp-detail').innerHTML = '<h3>' + esc(a.name) + ' ' + stTag(a.state) + '</h3>'
+        + '<dl class="bp-kv"><dt>Id</dt><dd class="bp-mono">' + esc(a.id) + '</dd><dt>Type</dt><dd>' + esc(a.type) + '</dd><dt>Owner</dt><dd>' + esc(a.owner || 'unassigned') + '</dd>'
+        + '<dt>Provider</dt><dd>' + esc(a.provider || '') + '</dd><dt>Host</dt><dd>' + esc(a.host || '') + '</dd><dt>URL</dt><dd>' + esc(a.url || '') + '</dd>'
+        + '<dt>Discovered by</dt><dd>' + esc(a.discovery_source) + '</dd><dt>Last seen</dt><dd>' + esc(when(a.last_seen_at)) + '</dd>'
+        + '<dt>Score</dt><dd>' + (a.enabled ? (a.score === null ? 'awaiting checks' : esc(a.score)) : 'unmonitored') + '</dd></dl>' + checks
+        + '<div class="bp-section"><span class="bp-label">History</span></div>'
+        + (d.audit.length ? d.audit.slice(0, 20).map((r) => '<div class="bp-muted" style="font-size:0.7rem">' + esc(when(r.ts)) + ' · ' + esc(r.event.replace(/_/g, ' ')) + ' · ' + esc(r.actor) + (r.approver ? ' · approved by ' + esc(r.approver) : '') + '</div>').join('') : '<div class="bp-muted">No history.</div>');
+    } catch (e) { $('sp-detail').innerHTML = '<div class="bp-empty">Could not load this asset.</div>'; }
+  }
+
+  function openRequest(a) {
+    ui.reqAsset = a;
+    $('sp-req-asset').innerHTML = esc(a.name) + ' is ' + stTag(a.state);
+    const sel = $('sp-req-to');
+    Array.from(sel.options).forEach((o) => { o.disabled = o.value === a.state; });
+    sel.value = Array.from(sel.options).find((o) => !o.disabled).value;
+    $('sp-req-reason').value = ''; $('sp-req-msg').textContent = ''; $('sp-req-msg').className = 'bp-msg';
+    $('sp-req-dialog').showModal();
+  }
+  function openDecide(kind, r) {
+    ui.decide = { kind, r };
+    $('sp-dec-title').textContent = kind === 'approve' ? 'Approve security change' : 'Reject security change';
+    $('sp-dec-send').textContent = kind === 'approve' ? 'Approve' : 'Reject';
+    $('sp-dec-send').className = 'bp-btn ' + (kind === 'approve' ? 'primary' : 'danger');
+    $('sp-dec-body').innerHTML = esc(r.asset_id) + ': ' + stTag(r.from_state) + ' → ' + stTag(r.to_state) + '<div class="bp-muted" style="margin-top:0.3rem">Requested by ' + esc(r.requested_by) + ': ' + esc(r.reason) + '</div>';
+    $('sp-dec-note').value = ''; $('sp-dec-msg').textContent = ''; $('sp-dec-msg').className = 'bp-msg';
+    $('sp-dec-dialog').showModal();
+  }
+  $('sp-req-cancel').addEventListener('click', () => $('sp-req-dialog').close());
+  $('sp-dec-cancel').addEventListener('click', () => $('sp-dec-dialog').close());
+  $('sp-req-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await postJson('/api/security/requests', { asset_id: ui.reqAsset.id, to_state: $('sp-req-to').value, reason: $('sp-req-reason').value });
+      $('sp-req-dialog').close(); load();
+    } catch (err) { $('sp-req-msg').textContent = err.message; $('sp-req-msg').className = 'bp-msg err'; }
+  });
+  $('sp-dec-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = ui.decide;
+    try {
+      await postJson('/api/security/requests/' + encodeURIComponent(d.r.id) + '/' + d.kind, { note: $('sp-dec-note').value });
+      $('sp-dec-dialog').close(); load();
+    } catch (err) { $('sp-dec-msg').textContent = err.message; $('sp-dec-msg').className = 'bp-msg err'; }
+  });
+
+  function stateChips() {
+    const opts = [['', 'All'], ['enabled', 'Enabled'], ['not_enabled', 'Not enabled']];
+    $('sp-state-chips').innerHTML = opts.map((o) => '<button type="button" class="bp-chip" aria-pressed="' + (o[0] === ui.state) + '" data-v="' + o[0] + '">' + o[1] + '</button>').join(' ');
+    $('sp-state-chips').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { ui.state = b.dataset.v; stateChips(); renderAssets(); }));
+  }
+
+  async function load() {
+    try {
+      const [p, req, aud, tr, hw, cat] = await Promise.all([
+        getJson('/api/security/portfolio'), getJson('/api/security/requests?status=pending'), getJson('/api/security/audit?limit=200'),
+        getJson('/api/security/trend?days=90'), getJson('/api/security/hardening'), getJson('/api/security/catalog'),
+      ]);
+      ui.data = p;
+      renderCards(p);
+      renderTrend(tr.trend || []);
+      renderRequests(req.requests || [], p.viewer || {});
+      const sel = $('sp-type'); const cur = sel.value;
+      const types = [...new Set(p.assets.map((a) => a.type))].sort();
+      sel.innerHTML = '<option value="">All types</option>' + types.map((t) => '<option value="' + esc(t) + '">' + esc(t) + '</option>').join('');
+      sel.value = cur;
+      renderAssets();
+      renderFindings(p.findings || []);
+      renderAudit(aud.audit || []);
+      renderHardening(hw.hardening || []);
+      renderCatalog(cat.catalog);
+      if (ui.selected) loadDetail();
+      $('sp-updated').textContent = 'Updated ' + when(Date.now());
+    } catch (e) {
+      $('sp-callout').className = 'bp-callout warning';
+      $('sp-callout').textContent = 'Could not load security data: ' + e.message;
+    }
+  }
+  $('sp-type').addEventListener('change', renderAssets);
+  $('sp-q').addEventListener('input', renderAssets);
+  stateChips();
+  load();
+})();
+</script>
+</body>
+</html>

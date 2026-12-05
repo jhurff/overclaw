@@ -1,0 +1,10 @@
+<nav class="sp-tabs" aria-label="Security views">
+  <a href="/security" class="sp-tab<%= active === 'portfolio' ? ' active' : '' %>"<%- active === 'portfolio' ? ' aria-current="page"' : '' %>>Portfolio</a>
+  <a href="/security/vault" class="sp-tab<%= active === 'vault' ? ' active' : '' %>"<%- active === 'vault' ? ' aria-current="page"' : '' %>>Vault secret scan</a>
+</nav>
+<style>
+  .sp-tabs { display:flex; gap:0.25rem; border-bottom:1px solid var(--oc-border); margin:0 0 0.9rem; flex-shrink:0; }
+  .sp-tab { font-size:0.76rem; padding:0.35rem 0.8rem; color:var(--oc-text-muted); text-decoration:none; border-bottom:2px solid transparent; margin-bottom:-1px; min-height:28px; display:inline-flex; align-items:center; }
+  .sp-tab:hover { color:var(--oc-text); }
+  .sp-tab.active { color:var(--oc-text); border-bottom-color:var(--oc-accent); font-weight:700; }
+</style>

@@ -18,6 +18,8 @@ const registerThemeRoutes = require('./lib/themeRoutes');
 const AgentWebhooks = require('./lib/agentWebhooks');
 const { LineageStore } = require('./lib/lineage');
 const registerLineageRoutes = require('./lib/lineageRoutes');
+const { SecurityStore, loadCatalog } = require('./lib/security');
+const registerSecurityRoutes = require('./lib/securityRoutes');
 const agentWebhooks = new AgentWebhooks();
 
 const app = express();
@@ -2016,9 +2018,7 @@ app.get('/api/heartbeat-history', async (req, res) => {
 });
 
 // Security page
-app.get('/security', (req, res) => {
-  res.render('security', { title: 'Vault Security', currentPath: '/security' });
-});
+// The /security page (portfolio view) and /security/vault (this scan) are in lib/securityRoutes.js.
 
 // GET /api/security/summary
 app.get('/api/security/summary', async (req, res) => {
@@ -3053,6 +3053,50 @@ function lineageDeleteAuth(req, res, next) {
   return agentApiAuth(req, res, next);
 }
 registerLineageRoutes(app, { store: lineageStore, brainStore, agentAuth: agentApiAuth, deleteAuth: lineageDeleteAuth });
+
+// ---------------------------------------------------------------------------
+// Portfolio security: inventory, states, owner approval, audit, scoring
+// (lib/security.js, docs/security.md). State changes need the owner's
+// signed-in approval; agent keys can only request.
+// ---------------------------------------------------------------------------
+let securityStore = null;
+try {
+  if (brainStore) securityStore = new SecurityStore(brainStore.db, { catalog: loadCatalog() });
+} catch (err) {
+  console.warn(`Security store init failed: ${err.message}`);
+}
+function securityAgentAuth(req, res, next) {
+  if (!MCP_API_KEY) return res.status(503).json({ ok: false, error: 'agent API key is not configured' });
+  return agentApiAuth(req, res, next);
+}
+const security = registerSecurityRoutes(app, {
+  store: securityStore,
+  agentAuth: securityAgentAuth,
+  getApprovers: () => {
+    const v = (instanceConfig.readInstanceConfig() || {}).securityApprovers;
+    return Array.isArray(v) ? v : [];
+  },
+  discoverSources: async () => {
+    const inst = instanceConfig.readInstanceConfig() || {};
+    let registry = []; let heartbeats = [];
+    if (vaultReader) {
+      try { registry = await vaultReader.getAgentRegistry(); } catch {}
+      try { heartbeats = await vaultReader.getHeartbeats({ limit: 3000 }); } catch {}
+    }
+    return { instanceNodes: inst.nodes || [], registry, heartbeats, operator: inst.operatorName || null };
+  },
+});
+if (securityStore) {
+  // Discovery and a daily snapshot at start, then every 6 hours. Probes only
+  // touch enabled assets with an https URL, read-only.
+  const securityTick = async () => {
+    try { await security.discover(); } catch (err) { console.warn(`Security discovery failed: ${err.message}`); }
+    try { await security.probeAll(); } catch (err) { console.warn(`Security probe failed: ${err.message}`); }
+    try { securityStore.snapshot(); } catch (err) { console.warn(`Security snapshot failed: ${err.message}`); }
+  };
+  setTimeout(securityTick, 15 * 1000).unref();
+  setInterval(securityTick, 6 * 3600 * 1000).unref();
+}
 
 // ---------------------------------------------------------------------------
 // Start the server

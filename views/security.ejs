@@ -116,9 +116,10 @@
   <%- include('partials/app-header') %>
 
   <div class="oc-main-content">
-    <%- include('partials/sidebar', { currentPath: '/security' }) %>
+    <%- include('partials/sidebar', { currentPath: '/security/vault' }) %>
 
     <main class="oc-dashboard-area">
+      <%- include('partials/security-tabs', { active: 'vault' }) %>
 
       <!-- Top bar -->
       <div class="sec-topbar">
