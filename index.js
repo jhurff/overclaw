@@ -16,6 +16,8 @@ const instanceConfig = require('./lib/instanceConfig');
 const { ThemeStore, resolveRequestTheme } = require('./lib/themePacks');
 const registerThemeRoutes = require('./lib/themeRoutes');
 const AgentWebhooks = require('./lib/agentWebhooks');
+const { LineageStore } = require('./lib/lineage');
+const registerLineageRoutes = require('./lib/lineageRoutes');
 const agentWebhooks = new AgentWebhooks();
 
 const app = express();
@@ -3035,6 +3037,18 @@ app.get('/brain/login', (req, res) => {
 });
 
 registerThemeRoutes(app, themeStore);
+
+// ---------------------------------------------------------------------------
+// Instruction lineage, friction log and agency scale (lib/lineage.js,
+// docs/lineage.md). Friction is view-only and never raises alerts.
+// ---------------------------------------------------------------------------
+let lineageStore = null;
+try {
+  if (brainStore) lineageStore = new LineageStore(brainStore.db);
+} catch (err) {
+  console.warn(`Lineage store init failed: ${err.message}`);
+}
+registerLineageRoutes(app, { store: lineageStore, brainStore, agentAuth: agentApiAuth });
 
 // ---------------------------------------------------------------------------
 // Start the server
