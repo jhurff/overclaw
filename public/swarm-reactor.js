@@ -395,7 +395,10 @@
     loadTarget = clamp(0.12 + Math.min(epm() / 8, 1) * 0.5 + Math.min(w / 4, 1) * 0.38, 0, 1);
   }
 
+  function isSystemEvent(ev) { return !!(ev && ev.system); }
+
   function spawn(ev, now) {
+    if (isSystemEvent(ev)) return; // system sources are not agents on the ring
     var key = norm(ev.agent) || 'unknown';
     var n = ensureNode(key, ev.agent, window.OCFeed && window.OCFeed.agentColor ? window.OCFeed.agentColor(key) : '');
     if (n.fresh) { n.fresh = false; layoutNodes(false); n.angle = n.target; }
@@ -415,6 +418,14 @@
   }
 
   function intakeNow(ev) {
+    if (isSystemEvent(ev)) {
+      processedLocal++;
+      if (rp.on && ev.__replay) rp.count++;
+      opsDisp = opsShownTarget = Math.max(opsShownTarget, opsTarget - queue.length);
+      trayAdd(ev, 'processed');
+      setTicker('PROCESSED', ev);
+      return;
+    }
     var key = norm(ev.agent) || 'unknown';
     ensureNode(key, ev.agent, window.OCFeed && window.OCFeed.agentColor ? window.OCFeed.agentColor(key) : '');
     processedLocal++;

@@ -584,6 +584,8 @@ body:not(:has(.oc-header)) .oc-bottom-nav { display: none; }
   border-color: var(--oc-border-strong);
 }
 .oc-retired-note { color: var(--oc-text-muted); font-size: 0.75rem; }
+.oc-task-on { color: var(--oc-success-text); font-size: 0.72rem; font-weight: 600; }
+.oc-task-off { color: var(--oc-text-muted); font-size: 0.72rem; font-weight: 600; }
 .oc-node-agents { line-height: 1.7; }
 .oc-node-agent { display: inline-block; margin-right: 0.5rem; }
 .oc-node-agent-retired { color: var(--oc-text-muted); }

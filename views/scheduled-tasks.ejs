@@ -19,6 +19,7 @@
             <option value="">All statuses</option>
             <option value="on">Enabled</option>
             <option value="off">Disabled</option>
+            <option value="retired">Retired</option>
           </select>
           <span class="oc-count-badge" id="row-count">–</span>
         </div>
@@ -71,11 +72,23 @@
       return j.schedStr||j.scheduleLabel||' - ';
     }
 
-    function agentBadge(name) {
-      const c = AGENT_COLORS[name]||'var(--oc-text-muted)';
-      const bg = AGENT_BG[name]||'var(--oc-bg-card)';
+    function isRetired(t) {
+      return !!(t && (t.retired === true || /retired/i.test(String(t.status || ''))));
+    }
+    function statusSort(t) {
+      if (isRetired(t)) return '2';
+      return t.enabled !== false ? '0' : '1';
+    }
+    function statusHtml(t) {
+      if (isRetired(t)) return '<span class="oc-badge oc-badge-retired">Retired</span>';
+      if (t.enabled !== false) return '<span class="oc-task-on">On</span>';
+      return '<span class="oc-task-off">Off</span>';
+    }
+    function agentBadge(name, retired) {
+      const label = String(name || '');
+      if (retired) return '<span class="oc-retired-note">'+label+'</span>';
       const emoji = AGENT_EMOJI[name]||'';
-      return `<span style="display:inline-block;padding:1px 9px;border-radius:9999px;font-size:.7rem;font-weight:700;background:${bg};color:${c}">${emoji} ${name}</span>`;
+      return '<span class="oc-badge">'+(emoji ? emoji+' ' : '')+label+'</span>';
     }
 
     function applyAndRender() {
@@ -85,8 +98,9 @@
 
       let vis = allTasks.filter(t => {
         if (agentF  && (t.agent||'').toLowerCase() !== agentF.toLowerCase()) return false;
-        if (statusF==='on'  && t.enabled===false)  return false;
-        if (statusF==='off' && t.enabled!==false)  return false;
+        if (statusF==='on'      && (isRetired(t) || t.enabled===false)) return false;
+        if (statusF==='off'     && (isRetired(t) || t.enabled!==false)) return false;
+        if (statusF==='retired' && !isRetired(t)) return false;
         if (q) {
           const h = [t.name, t.schedStr, t.agent, t.desc||''].join(' ').toLowerCase();
           if (!h.includes(q)) return false;
@@ -104,17 +118,18 @@
       const tbody = document.getElementById('task-tbody');
       tbody.innerHTML = vis.length ? vis.map(t => `
         <tr>
-          <td>
+          <td data-label="Task">
             <div style="font-weight:600;color:var(--oc-text)">${t.name||'(unnamed)'}</div>
             ${t.desc ? `<div style="font-size:.7rem;color:var(--oc-text-muted);margin-top:.1rem">${t.desc}</div>` : ''}
           </td>
-          <td style="font-family:monospace;font-size:.72rem;color:var(--oc-text-muted);white-space:nowrap">${t.schedStr}</td>
-          <td>${agentBadge(t.agent||primaryCronAgent||'Agent')}</td>
-          <td style="font-size:.72rem;font-weight:600;${t.enabled!==false?'color:var(--oc-success-text)':'color:var(--oc-text-muted)'}">${t.enabled!==false?'● On':'○ Off'}</td>
+          <td data-label="Schedule" style="font-family:monospace;font-size:.72rem;color:var(--oc-text-muted);white-space:nowrap">${t.schedStr}</td>
+          <td data-label="Agent">${agentBadge(t.agent||primaryCronAgent||'Agent', isRetired(t))}</td>
+          <td data-label="Status">${statusHtml(t)}</td>
         </tr>`).join('')
         : `<tr class="oc-empty-row"><td colspan="4">No tasks match.</td></tr>`;
 
       document.getElementById('row-count').textContent = vis.length+' / '+allTasks.length;
+      if (window.OCContrast && window.OCContrast.recolorAgents) window.OCContrast.recolorAgents();
       document.querySelectorAll('#task-tbl th[data-sort]').forEach(th => {
         th.classList.remove('sort-asc','sort-desc');
         if (th.dataset.sort===sortKey) th.classList.add(sortDir>0?'sort-asc':'sort-desc');
@@ -171,13 +186,13 @@
             enabled:     j.enabled!==false,
             desc:        j.description||'',
             id:          j.id,
-            enabledSort: j.enabled!==false ? '0' : '1',
+            enabledSort: statusSort({ enabled: j.enabled!==false }),
           }));
         } catch(e) { console.warn('Cron API unavailable:', e.message); }
 
         allTasks = [
           ...cronTasks,
-          ...KNOWN_TASKS.map(t => ({...t, enabledSort: t.enabled!==false?'0':'1'})),
+          ...KNOWN_TASKS.map(t => ({...t, enabledSort: statusSort(t)})),
         ];
         applyAndRender();
       } catch(e) {
