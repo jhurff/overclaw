@@ -1,5 +1,5 @@
 {
-  "_readme": "Copy this file to config/instance.json and fill in your values. config/instance.json is gitignored and never committed.",
+  "_readme": "Copy this file to config/instance.json and fill in your values. config/instance.json is gitignored and never committed. Nodes list active agents in agents and retired ones in retiredAgents: a node with only retired agents shows Retired instead of a heartbeat. hbKeys adds per-agent heartbeat folders to a node, and securityAsset false keeps a managed-platform node out of security discovery. In agentMap, retired true keeps an old path or name for history but never routes to it or wakes it.",
   "operatorName": "Operator",
   "operatorNames": [
     "Operator"
@@ -56,17 +56,18 @@
       "os": "Linux",
       "ip": "192.0.2.11",
       "tailscale": null,
-      "agents": [
-        "South (ChatGPT)"
-      ],
+      "agents": [],
       "hbKey": "Server-2",
       "color": "#10b981",
-      "desc": "Third machine \u2014 describe agents and roles here.",
+      "desc": "Third machine. Its only agent is retired, so the row shows Retired.",
       "links": [
         {
           "label": "Activity",
           "href": "/activity?agent=South"
         }
+      ],
+      "retiredAgents": [
+        "South (ChatGPT)"
       ]
     }
   ],
@@ -113,7 +114,8 @@
       "canWake": false,
       "inferPatterns": [
         "south"
-      ]
+      ],
+      "retired": true
     },
     "Cloud-Bot/Orbit": {
       "key": "orbit",

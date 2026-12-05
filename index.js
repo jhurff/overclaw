@@ -811,8 +811,7 @@ app.get('/api/instance', async (req, res) => {
 });
 
 app.get('/api/instance-nodes', (req, res) => {
-  const inst = instanceConfig.readInstanceConfig();
-  res.json({ nodes: inst.nodes || [] });
+  res.json({ nodes: instanceConfig.getNodes() });
 });
 
 // POST /api/overclaw-config  — patch config (deep-merge)

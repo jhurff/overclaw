@@ -70,6 +70,24 @@
       "agent": "obbr",
       "status": "retired",
       "reason": "Discontinued 2026-06-08."
+    },
+    {
+      "agent": "steve",
+      "status": "retired",
+      "reason": "Retired 2026-12-04. The Cowork agent is gone; the host health writer is a separate service."
+    },
+    {
+      "agent": "bill",
+      "status": "retired",
+      "reason": "Retired 2026-12-04."
+    },
+    {
+      "agent": "codex",
+      "status": "retired",
+      "reason": "Retired 2026-12-04."
     }
+  ],
+  "keepAlerting": [
+    "brain-api-health"
   ]
 }
