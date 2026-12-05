@@ -8,7 +8,7 @@
             <li><a href="/tasks/standing" class="<%= typeof currentPath !== 'undefined' && currentPath === '/tasks/standing' ? 'active' : '' %>"><span class="icon">⏱️</span>Standing Tasks</a></li>
             <li><a href="/activity"    class="<%= typeof currentPath !== 'undefined' && currentPath === '/activity'    ? 'active' : '' %>"><span class="icon">📡</span>Feed</a></li>
             <li><a href="/vault/graph" class="<%= typeof currentPath !== 'undefined' && currentPath === '/vault/graph' ? 'active' : '' %>"><span class="icon">🕸️</span>Graph</a></li>
-            <li><a href="/security"    class="<%= typeof currentPath !== 'undefined' && currentPath === '/security'    ? 'active' : '' %>"><span class="icon">🔒</span>Security</a></li>
+            <li><a href="/security"    class="<%= typeof currentPath !== 'undefined' && (currentPath === '/security' || currentPath === '/security/vault') ? 'active' : '' %>"><span class="icon">🔒</span>Security</a></li>
             <li><a href="/gap-atlas"   class="<%= typeof currentPath !== 'undefined' && currentPath === '/gap-atlas'   ? 'active' : '' %>"><span class="icon">🗺️</span>GAP Atlas</a></li>
             <li><a href="/lineage"     class="<%= typeof currentPath !== 'undefined' && currentPath === '/lineage'     ? 'active' : '' %>"><span class="icon">🧬</span>Lineage</a></li>
         </ul>

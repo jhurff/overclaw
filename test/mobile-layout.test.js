@@ -33,6 +33,7 @@ const PAGES = [
   '/docs',
   '/version',
   '/security',
+  '/security/vault',
   '/gap-atlas',
   '/lineage',
   '/vault/graph',

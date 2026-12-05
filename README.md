@@ -202,7 +202,8 @@ The Express / EJS app is a read-mostly oversight UI on top of BrainStore and, wh
 | `/agents` | Agent roster |
 | `/activity` | Unified feed of Brain ops, writes, heartbeats, and MCP connects |
 | `/brain` | Brain browser and editor |
-| `/security` | Security summary |
+| `/security` | Portfolio security: asset inventory, Monitored or Active Defense states with owner approval, audit log, score and coverage. See [docs/security.md](docs/security.md). |
+| `/security/vault` | Vault secret scan and swarm posture |
 | `/gap-atlas` | Blind-spot map from `08 - QA-and-Monitoring/ATLAS/` |
 
 Heartbeat markdown under `08 - QA-and-Monitoring/Heartbeats/` is still scanned from disk by `lib/VaultReader.js` (read-only). Document reads and writes go through BrainStore, not git.
