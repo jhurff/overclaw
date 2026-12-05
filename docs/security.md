@@ -204,14 +204,18 @@ hardening fields) passes through the same redaction used for payload previews
 before it is stored. URLs with credentials are refused. The API and view never
 return keys, and the probe sends none.
 
-Host notes, catalog exception text, Active Defense action details (commands,
-rollback, blast radius, preconditions), check how-to text (`reads`, `criteria`,
-`notes`), asset `description` / `verification` / `metadata`, finding
-remediation, hardening write payloads (`change`, `before`, `after`, `rollback`)
-and the same fields on audit records are returned only to the owner signed in
-as admin, with no agent key on the request. Viewers, editors and agent keys
-still see names, tiers, states, scores, coverage, check ids and mappings;
-those fields are omitted and `notes_visible` is false. Posting results is
+Host notes, the asset `host` (Where) field, `owner`, `provider`, private or
+tailnet URLs, catalog exception text, Active Defense action details
+(commands, rollback, blast radius, preconditions), check how-to text
+(`reads`, `criteria`, `notes`), asset `description` / `verification` /
+`metadata`, finding remediation, hardening write payloads (`change`,
+`before`, `after`, `rollback`) and the same fields on audit records are
+returned only to the owner signed in as admin, with no agent key on the
+request. Evidence, request reasons and other free text that contain a
+private or tailnet address or an SSH command are omitted too. Public
+http(s) URLs stay. Viewers, editors and agent keys still see names, types,
+tiers, states, scores, coverage, check ids and mappings; the redacted
+fields are omitted and `notes_visible` is false. Posting results is
 unchanged.
 
 ## Example

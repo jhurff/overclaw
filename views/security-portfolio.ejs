@@ -128,7 +128,7 @@
         <label class="bp-label" for="sp-wave">Wave</label>
         <select id="sp-wave" class="bp-select"><option value="">All waves</option></select>
         <label class="bp-label" for="sp-q">Find</label>
-        <input id="sp-q" class="bp-input" type="search" placeholder="Name, owner or host">
+        <input id="sp-q" class="bp-input" type="search" placeholder="Name or id">
       </div>
       <div class="bp-table-wrap">
         <table class="bp-table" aria-label="Assets">
@@ -302,7 +302,7 @@
     const names = new Map((ui.data.assets || []).map((a) => [a.id, a.name]));
     $('sp-requests').innerHTML = reqs.map((r) => '<div class="bp-item"><div class="row">' + stTag(r.from_state) + ' to ' + stTag(r.to_state)
       + '<span>' + esc(names.get(r.asset_id) || r.asset_id) + '</span><span>by ' + esc(r.requested_by) + ' (' + esc(r.requested_via === 'agent_key' ? 'agent' : 'signed in') + ')</span><span>' + esc(when(r.requested_at)) + '</span></div>'
-      + '<div class="txt">' + esc(r.reason) + '</div>'
+      + '<div class="txt">' + esc(r.reason || (viewer && viewer.notesVisible === false ? 'Visible to the owner' : '')) + '</div>'
       + (viewer.canApprove ? '<div class="actions"><button type="button" class="bp-btn primary" data-act="approve" data-id="' + esc(r.id) + '">Approve</button><button type="button" class="bp-btn danger" data-act="reject" data-id="' + esc(r.id) + '">Reject</button></div>' : '')
       + '</div>').join('');
     $('sp-requests').querySelectorAll('button[data-act]').forEach((b) => b.addEventListener('click', () => openDecide(b.dataset.act, reqs.find((r) => r.id === b.dataset.id))));
@@ -313,12 +313,12 @@
     const type = $('sp-type').value; const tier = $('sp-tier').value; const wave = $('sp-wave').value; const q = $('sp-q').value.trim().toLowerCase();
     const rows = p.assets.filter((a) => (!ui.state || (ui.state === 'enabled' ? a.enabled : !a.enabled)) && (!type || a.type === type)
       && (!tier || String(a.tier) === tier) && (!wave || String(a.wave) === wave)
-      && (!q || [a.name, a.owner, a.host, a.provider, a.id, (a.aliases || []).join(' ')].join(' ').toLowerCase().includes(q)));
+      && (!q || [a.name, a.id, (a.aliases || []).join(' ')].join(' ').toLowerCase().includes(q)));
     if (!rows.length) { $('sp-assets').innerHTML = '<tr><td colspan="10" class="bp-muted">No assets match.</td></tr>'; return; }
-    $('sp-assets').innerHTML = rows.map((a) => '<tr class="clickable" data-id="' + esc(a.id) + '"><td><b>' + esc(a.name) + '</b><div class="bp-muted bp-mono" style="font-size:0.62rem">' + esc(a.url || a.host || a.id) + '</div>'
+    $('sp-assets').innerHTML = rows.map((a) => '<tr class="clickable" data-id="' + esc(a.id) + '"><td><b>' + esc(a.name) + '</b><div class="bp-muted bp-mono" style="font-size:0.62rem">' + esc(a.url || a.id) + '</div>'
       + (a.in_scope ? '' : '<span class="bp-tag bp-prov">out of scope</span>') + '</td>'
       + '<td>' + esc(a.type) + '</td><td class="bp-mono">' + esc(a.tier || '') + '</td><td class="bp-mono">' + esc(a.wave === null || a.wave === undefined ? '' : a.wave) + '</td>'
-      + '<td>' + esc(a.owner || 'unassigned') + '</td><td>' + esc(a.discovery_source) + '</td><td>' + stTag(a.state) + '</td>'
+      + '<td>' + esc(a.owner || (a.notes_visible === false ? 'Visible to the owner' : 'unassigned')) + '</td><td>' + esc(a.discovery_source) + '</td><td>' + stTag(a.state) + '</td>'
       + '<td class="bp-score">' + scoreCell(a) + '</td>'
       + '<td>' + checkBar(a) + '</td>'
       + '<td>' + (v.canRequest ? '<button type="button" class="bp-btn" data-req="' + esc(a.id) + '">Change</button>' : '') + '</td></tr>').join('');
@@ -389,7 +389,7 @@
       $('sp-detail').innerHTML = '<h3>' + esc(a.name) + ' ' + stTag(a.state) + '</h3>'
         + '<dl class="bp-kv"><dt>Id</dt><dd class="bp-mono">' + esc(a.id) + (a.aliases && a.aliases.length ? ' <span class="bp-muted">(also ' + esc(a.aliases.join(', ')) + ')</span>' : '') + '</dd>'
         + '<dt>Type</dt><dd>' + esc(a.type) + '</dd><dt>Tier</dt><dd>' + esc(a.tier || 'unset') + (a.in_scope ? '' : ' · out of scope') + '</dd><dt>Wave</dt><dd>' + esc(a.wave === null || a.wave === undefined ? 'unset' : a.wave) + '</dd>'
-        + '<dt>Owner</dt><dd>' + esc(a.owner || 'unassigned') + '</dd><dt>Where</dt><dd>' + esc(a.url || a.host || '') + '</dd>'
+        + '<dt>Owner</dt><dd>' + esc(a.owner || (a.notes_visible === false ? 'Visible to the owner' : 'unassigned')) + '</dd><dt>Where</dt><dd>' + esc(a.url || (a.notes_visible === false ? 'Visible to the owner' : (a.host || ''))) + '</dd>'
         + '<dt>Discovered by</dt><dd>' + esc(a.discovery_source) + '</dd><dt>Last seen</dt><dd>' + esc(when(a.last_seen_at)) + '</dd>'
         + (a.verification ? '<dt>Verified</dt><dd>' + esc(a.verification) + '</dd>' : '')
         + '<dt>Score</dt><dd>' + scoreCell(a) + (a.enabled && a.known !== null ? '<div class="bp-muted bp-mono" style="font-size:0.62rem">known ' + esc(a.known) + ' · floor ' + esc(a.floor) + (a.cap ? ' · ' + esc(a.cap.reason) : '') + '</div>' : '') + '</dd></dl>'

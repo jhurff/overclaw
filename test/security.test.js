@@ -10,7 +10,7 @@ const express = require('express');
 const bcrypt = require('bcrypt');
 const BrainStore = require('../lib/BrainStore');
 const { createAuth } = require('../lib/auth');
-const { SecurityStore, discoverAssets, normalizeCatalog, loadCatalog, scoreAsset, DEFAULT_SCORING } = require('../lib/security');
+const { SecurityStore, discoverAssets, normalizeCatalog, loadCatalog, scoreAsset, DEFAULT_SCORING, isPublicHttpUrl, hasAccessText } = require('../lib/security');
 const { evaluate, runProbes, enablementIntegrity } = require('../lib/securityProbe');
 const registerSecurityRoutes = require('../lib/securityRoutes');
 const { auditCsv } = require('../lib/securityRoutes');
@@ -837,6 +837,7 @@ test('host notes, exception text, action details and hardening payloads are only
       assert.equal(det.json.asset.description, undefined);
       assert.equal(det.json.asset.verification, undefined);
       assert.equal(det.json.asset.metadata, undefined);
+      assert.equal(det.json.asset.host, undefined);
       assert.equal(det.json.asset.actions[0].title, undefined);
       assert.equal(det.json.asset.actions[0].exact_change, undefined);
       assert.ok(!det.json.hardening[0].change && !det.json.hardening[0].before && !det.json.hardening[0].after && !det.json.hardening[0].rollback);
@@ -873,6 +874,7 @@ test('host notes, exception text, action details and hardening payloads are only
     const detO = await s.call('GET', '/api/security/assets/host-Box1', { cookie: s.cookies.owner });
     assert.equal(detO.json.notes_visible, true);
     assert.match(detO.json.asset.description, /56 packages/);
+    assert.ok(detO.json.asset.host);
     assert.match(detO.json.hardening[0].before, /PasswordAuthentication yes/);
     const hardO = await s.call('GET', '/api/security/hardening', { cookie: s.cookies.owner });
     assert.equal(hardO.json.notes_visible, true);
@@ -885,5 +887,81 @@ test('host notes, exception text, action details and hardening payloads are only
     // An admin cookie plus an agent key is treated as an agent: notes stay hidden.
     const mixed = await s.call('GET', '/api/security/catalog', { cookie: s.cookies.owner, key: KEY });
     assert.equal(mixed.json.catalog.notes_visible, false);
+  } finally { await s.close(); }
+});
+
+test('public http URLs are kept; private, loopback and tailnet URLs are not', () => {
+  assert.equal(isPublicHttpUrl('https://boatjobboard.com/'), true);
+  assert.equal(isPublicHttpUrl('https://app.here2fish.com/login'), true);
+  assert.equal(isPublicHttpUrl('http://example.com'), true);
+  assert.equal(isPublicHttpUrl('https://h2fclanker2.tail8689ae.ts.net:8443/'), false);
+  assert.equal(isPublicHttpUrl('http://192.168.68.42:8355/'), false);
+  assert.equal(isPublicHttpUrl('http://100.69.254.0:8355/'), false);
+  assert.equal(isPublicHttpUrl('http://10.0.0.5/'), false);
+  assert.equal(isPublicHttpUrl('http://127.0.0.1:8188/'), false);
+  assert.equal(isPublicHttpUrl('http://172.16.1.2/'), false);
+  assert.equal(isPublicHttpUrl('https://box.local/'), false);
+  assert.equal(isPublicHttpUrl('http://localhost:3000/'), false);
+  assert.equal(isPublicHttpUrl('https://user:pass@example.com/'), false);
+  assert.equal(isPublicHttpUrl('not a url'), false);
+  assert.equal(hasAccessText('LAN 192.168.68.42; ssh host as user from the MBP (key auth)'), true);
+  assert.equal(hasAccessText('https://h2fclanker2.tail8689ae.ts.net:8443'), true);
+  assert.equal(hasAccessText('Start read-only checks'), false);
+  assert.equal(hasAccessText('Here2Fish'), false);
+});
+
+test('viewers and agent keys do not receive host, private URLs or SSH text; the owner still does', async () => {
+  const s = await server();
+  try {
+    await s.call('POST', '/api/agent/security/assets', { key: KEY, agent: 'builder', body: { assets: [
+      { id: 'node:lab', name: 'Lab box', type: 'node', host: 'LAN 192.168.68.42; tailnet 100.69.254.0 (lab.tail8689ae.ts.net); ssh lab as jhurff from the MBP (key auth)', owner: 'ops', provider: 'lab' },
+      { id: 'service:edge', name: 'Edge', type: 'service', url: 'https://edge.tail8689ae.ts.net:8443/' },
+      { id: 'service:web', name: 'Public site', type: 'service', url: 'https://public.example.com/' },
+    ] } });
+    for (const who of [{ cookie: s.cookies.viewer }, { key: KEY }]) {
+      const list = await s.call('GET', '/api/security/assets', who);
+      assert.equal(list.status, 200);
+      const by = Object.fromEntries(list.json.assets.map((a) => [a.id, a]));
+      assert.equal(by['node:lab'].name, 'Lab box');
+      assert.equal(by['node:lab'].type, 'node');
+      assert.equal(by['node:lab'].host, undefined);
+      assert.equal(by['node:lab'].owner, undefined);
+      assert.equal(by['node:lab'].provider, undefined);
+      assert.equal(by['service:edge'].url, undefined);
+      assert.equal(by['service:web'].url, 'https://public.example.com/');
+      const det = await s.call('GET', '/api/security/assets/node:lab', who);
+      assert.equal(det.json.asset.host, undefined);
+      assert.equal(det.json.asset.url, null);
+      const body = JSON.stringify(det.json);
+      assert.doesNotMatch(body, /192\.168\./);
+      assert.doesNotMatch(body, /100\.69\./);
+      assert.doesNotMatch(body, /lab\.tail8689ae\.ts\.net/);
+      assert.doesNotMatch(body, /ssh lab/i);
+      const pf = await s.call('GET', '/api/security/portfolio', who);
+      const row = pf.json.assets.find((a) => a.id === 'node:lab');
+      assert.equal(row.host, undefined);
+      assert.equal(row.owner, undefined);
+      assert.doesNotMatch(JSON.stringify(pf.json.assets), /192\.168\.|100\.69\.|ssh lab/i);
+    }
+    const filed = await s.call('POST', '/api/agent/security/requests', { key: KEY, agent: 'builder', body: { asset_id: 'node:lab', to_state: 'monitored', reason: 'need ssh to 192.168.68.42' } });
+    assert.equal(filed.status, 200, JSON.stringify(filed.json));
+    for (const who of [{ cookie: s.cookies.viewer }, { key: KEY }]) {
+      const reqs = await s.call('GET', '/api/security/requests', who);
+      assert.equal(reqs.status, 200);
+      assert.equal(reqs.json.notes_visible, false);
+      const pending = (reqs.json.requests || []).find((r) => r.asset_id === 'node:lab' && r.status === 'pending');
+      assert.ok(pending, 'pending request missing');
+      assert.equal(pending.reason, undefined);
+      assert.doesNotMatch(JSON.stringify(reqs.json.requests), /192\.168\.|ssh to/i);
+    }
+    const reqOwn = await s.call('GET', '/api/security/requests', { cookie: s.cookies.owner });
+    assert.match((reqOwn.json.requests || []).find((r) => r.asset_id === 'node:lab' && r.status === 'pending').reason, /ssh to 192\.168/);
+    const own = await s.call('GET', '/api/security/assets/node:lab', { cookie: s.cookies.owner });
+    assert.equal(own.json.notes_visible, true);
+    assert.match(own.json.asset.host, /192\.168\.68\.42/);
+    assert.match(own.json.asset.host, /ssh lab/);
+    assert.equal(own.json.asset.owner, 'ops');
+    const edge = await s.call('GET', '/api/security/assets/service:edge', { cookie: s.cookies.owner });
+    assert.equal(edge.json.asset.url, 'https://edge.tail8689ae.ts.net:8443/');
   } finally { await s.close(); }
 });
