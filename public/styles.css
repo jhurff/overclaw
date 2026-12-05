@@ -578,6 +578,15 @@ body:not(:has(.oc-header)) .oc-bottom-nav { display: none; }
   color: var(--oc-text);
   border: 1px solid var(--oc-border);
 }
+.oc-badge-retired {
+  background: var(--oc-bg-sunken);
+  color: var(--oc-text-muted);
+  border-color: var(--oc-border-strong);
+}
+.oc-retired-note { color: var(--oc-text-muted); font-size: 0.75rem; }
+.oc-node-agents { line-height: 1.7; }
+.oc-node-agent { display: inline-block; margin-right: 0.5rem; }
+.oc-node-agent-retired { color: var(--oc-text-muted); }
 .oc-chip-skill { color: var(--oc-accent-text); border-color: var(--oc-accent); background: var(--oc-accent-soft); }
 .oc-action-btns { display: flex; gap: 0.3rem; flex-wrap: wrap; }
 .oc-hb-dot {

@@ -234,16 +234,57 @@
     return s;
   }
 
+  function tokenColor(name) {
+    var tok = (typeof window !== 'undefined' && typeof window.ocToken === 'function' && window.ocToken(name)) || '';
+    if (parseColor(tok)) return tok;
+    if (typeof window !== 'undefined' && window.getComputedStyle) {
+      var css = (window.getComputedStyle(document.documentElement).getPropertyValue(name) || '').trim();
+      if (parseColor(css)) return css;
+    }
+    return null;
+  }
+
+  /** Ink that meets minRatio on every given background (table rows alternate card and sunken). */
+  function clampToSurfaces(ink, surfaces, minRatio) {
+    if (minRatio == null) minRatio = AA_TEXT;
+    var cur = ink;
+    for (var pass = 0; pass < 3; pass++) {
+      var ok = true;
+      for (var i = 0; i < surfaces.length; i++) {
+        var r = contrast(cur, surfaces[i]);
+        if (r == null || r + 1e-9 < minRatio) {
+          ok = false;
+          cur = clampToContrast(cur, surfaces[i], minRatio) || cur;
+        }
+      }
+      if (ok) return cur;
+    }
+    // One hue cannot satisfy every surface: use black or white, whichever is strongest on the worst one.
+    var best = null;
+    ['#000000', '#ffffff'].forEach(function (c) {
+      var worst = Infinity;
+      for (var i = 0; i < surfaces.length; i++) {
+        var r = contrast(c, surfaces[i]);
+        if (r != null && r < worst) worst = r;
+      }
+      if (!best || worst > best.worst) best = { c: c, worst: worst };
+    });
+    return best.c;
+  }
+
   function recolorAgents() {
     var card = cardBackground();
     if (!card) return;
+    var sunken = tokenColor('--oc-bg-sunken');
     var nodes = document.querySelectorAll('[data-oc-ink], [data-oc-fill]');
     for (var i = 0; i < nodes.length; i++) {
       var el = nodes[i];
       var inkRaw = el.getAttribute('data-oc-ink');
       var fillRaw = el.getAttribute('data-oc-fill');
       if (inkRaw) {
-        var ink = clampToContrast(resolvePaint(inkRaw), card, AA_TEXT);
+        var ink = el.hasAttribute('data-oc-rows') && sunken
+          ? clampToSurfaces(resolvePaint(inkRaw), [card, sunken], AA_TEXT)
+          : clampToContrast(resolvePaint(inkRaw), card, AA_TEXT);
         if (ink) {
           if (isSvgPaint(el)) {
             el.setAttribute('fill', ink);
@@ -278,6 +319,7 @@
     toHex: toHex,
     rgbToHsl: rgbToHsl,
     clampToContrast: clampToContrast,
+    clampToSurfaces: clampToSurfaces,
     inkColor: inkColor,
     cardBackground: cardBackground,
     resolvePaint: resolvePaint,

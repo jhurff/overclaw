@@ -105,6 +105,7 @@
             <option value="">All statuses</option>
             <option value="Active">Active</option>
             <option value="Inactive">Inactive</option>
+            <option value="Retired">Retired</option>
             <option value="Unknown">Unknown</option>
           </select>
           <span class="oc-count-badge" id="row-count">&ndash;</span>
@@ -198,8 +199,14 @@
       const h = (Date.now() - new Date(d).getTime()) / 3600000;
       return h < 24 ? 'green' : h < 72 ? 'yellow' : 'red';
     }
+    // A retired or decommissioned registry row: shown as Retired, never as
+    // silent or stale, and not wakeable or onboardable.
+    function isRetiredStatus(s) {
+      return /retired|decommission/i.test(String(s || ''));
+    }
     function badgeCls(s) {
       if (!s) return 'badge-unknown';
+      if (isRetiredStatus(s)) return 'oc-badge-retired';
       const l = s.toLowerCase();
       if (l.includes('active'))   return 'badge-active';
       if (l.includes('inactive') || l.includes('offline')) return 'badge-inactive';
@@ -259,28 +266,32 @@
         return `<tr>
           <td>
             <div class="oc-row-name">
-              <span style="font-size:1.1rem;color:${r.color}">${r.emoji}</span>
-              <a href="/agent?name=${encodeURIComponent(String(r.name).toLowerCase())}" style="font-weight:700;color:${r.color};text-decoration:none" title="Open ${r.name} details">${r.name}</a>
+              <span style="font-size:1.1rem" aria-hidden="true">${r.emoji}</span>
+              <a href="/agent?name=${encodeURIComponent(String(r.name).toLowerCase())}" data-oc-ink="${r.color}" data-oc-rows style="font-weight:700;color:var(--oc-text);text-decoration:none" title="Open ${r.name} details">${r.name}</a>
             </div>
           </td>
           <td class="${r.type ? '' : 'dim'}">${r.type || '-'}</td>
           <td style="font-size:.75rem;color:var(--oc-text-muted)">${r.machine || '-'}</td>
           <td style="max-width:180px;font-size:.75rem;color:var(--oc-text-muted)">${r.role || '-'}</td>
           <td style="white-space:nowrap;font-size:.78rem">
-            <span class="oc-hb-dot ${r.hbDot}"></span>
-            ${r.hbAgo || '<span style="color:var(--oc-text-faint);font-style:italic">never</span>'}
+            ${r.retired
+              ? '<span class="oc-retired-note">Retired</span>'
+              : `<span class="oc-hb-dot ${r.hbDot}"></span>
+            ${r.hbAgo || '<span style="color:var(--oc-text-faint);font-style:italic">never</span>'}`}
           </td>
           <td><span class="oc-badge ${r.statusCls}">${r.statusLabel}</span></td>
           <td>
-            ${pillsHtml(r.name, zone)}
-            <div style="margin-top:5px">${mcpHtml}</div>
+            ${r.retired
+              ? '<span class="oc-retired-note">Not wakeable</span>'
+              : `${pillsHtml(r.name, zone)}
+            <div style="margin-top:5px">${mcpHtml}</div>`}
           </td>
           <td>
             <div class="oc-action-btns">
               <a href="/activity?agent=${encodeURIComponent(r.name)}" class="oc-action-btn">&#128225; Activity</a>
-              <button class="oc-action-btn"
+              ${r.retired ? '' : `<button class="oc-action-btn"
                       onclick="showOnboarding(this.dataset.agent)"
-                      data-agent="${r.name}">&#128640; Onboard</button>
+                      data-agent="${r.name}">&#128640; Onboard</button>`}
             </div>
           </td>
         </tr>`;
@@ -288,6 +299,7 @@
         '<tr class="oc-empty-row"><td colspan="8">No agents match the current filters.</td></tr>';
 
       document.getElementById('row-count').textContent = vis.length + ' / ' + rows.length;
+      if (window.OCContrast && window.OCContrast.recolorAgents) window.OCContrast.recolorAgents();
       document.querySelectorAll('#agents-tbl th[data-sort]').forEach(th => {
         th.classList.remove('sort-asc', 'sort-desc');
         if (th.dataset.sort === sortKey)
@@ -395,17 +407,18 @@
         rows = agents.map(a => {
           const name  = a.nickname || a.agent || 'Agent';
           const meta  = AGENT_META[name] || { emoji: '\uD83E\uDD16', color: 'var(--oc-text-muted)' };
-          const hb    = hbMap[HB_KEY[name]];
+          const hb    = hbMap[HB_KEY[name]] || (/grok bot/i.test(a.platform || '') ? hbMap['Grok-Bot/' + name] : null);
           const hbDate = hb ? hb.date || null : null;
           const statusRaw   = a.status || '';
-          const statusLabel = statusRaw.replace(/^[^\w]*/, '').trim() || 'Unknown';
+          const retired = isRetiredStatus(statusRaw);
+          const statusLabel = retired ? 'Retired' : (statusRaw.replace(/^[^\w]*/, '').trim() || 'Unknown');
           return {
             name, emoji: meta.emoji, color: meta.color,
             type:        a.type || '',
             machine:     a.machine || '',
             role:        (a.primary_role || a.role || '').split(' \u2014 ')[0] || '',
-            statusLabel, statusCls: badgeCls(statusRaw),
-            hbDate: hbDate || '', hbAgo: timeAgo(hbDate) || null, hbDot: hbDot(hbDate),
+            statusLabel, statusCls: badgeCls(statusRaw), retired,
+            hbDate: retired ? '' : (hbDate || ''), hbAgo: timeAgo(hbDate) || null, hbDot: hbDot(hbDate),
             since: a.registered || '',
             zone:  agentZones[name.toLowerCase()] || '',
           };
