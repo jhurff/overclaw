@@ -338,16 +338,20 @@
   }
 
   function renderCatalog(cat) {
+    const openNotes = cat.notes_visible !== false;
     $('sp-catalog-note').textContent = 'Version ' + cat.version + ' from the ' + cat.source + ' copy: ' + cat.counts.checks + ' checks, ' + cat.counts.critical + ' critical, '
-      + cat.counts.runnable + ' read by OverClaw itself' + (cat.status ? '. ' + cat.status : '') + '.';
+      + cat.counts.runnable + ' read by OverClaw itself' + (cat.status ? '. ' + cat.status : '') + '.'
+      + (openNotes ? '' : ' Host notes, exception text and Active Defense details are visible only to the owner.');
     $('sp-catalog').innerHTML = cat.checks.map((c) => '<tr><td><b>' + esc(c.name) + '</b><div class="bp-muted bp-mono" style="font-size:0.62rem">' + esc(c.id) + '</div></td>'
       + '<td class="bp-mono">' + esc(c.weight) + '</td><td>' + (c.critical ? '<span class="bp-tag rs-fail">critical</span>' : c.critical_when ? '<span class="bp-muted">when ' + esc(c.critical_when) + '</span>' : '') + '</td>'
       + '<td class="bp-mono">' + esc(freq(c.frequency_seconds)) + '</td><td>' + esc(c.runner ? 'OverClaw' : c.source) + '</td>'
       + '<td>' + esc(c.applies_to.join(', ')) + (c.applies_when ? '<div class="bp-muted" style="font-size:0.62rem">when ' + esc(c.applies_when.text) + '</div>' : '') + '</td>'
       + '<td class="bp-map">' + list(c.soc2) + '</td><td class="bp-map">' + list(c.nist_csf) + '</td><td class="bp-map">' + list(c.nist_ai_rmf) + '</td></tr>').join('');
-    $('sp-exceptions').innerHTML = cat.exceptions.length ? cat.exceptions.map((e) => '<div class="bp-item"><div class="row"><span class="bp-tag rs-excepted">' + esc(e.id) + '</span><span>checks ' + list(e.checks_touched) + '</span></div><div class="txt">' + esc(e.text) + '</div>' + (e.effect ? '<div class="row">' + esc(e.effect) + '</div>' : '') + '</div>').join('') : '<div class="bp-empty">No exceptions in this catalog.</div>';
-    $('sp-actions').innerHTML = cat.actions.length ? cat.actions.map((a) => '<div class="bp-item"><div class="row"><span class="bp-tag">' + esc(a.id) + '</span><span class="bp-tag bp-prov">' + esc(String(a.status).replace(/_/g, ' ')) + '</span><span>risk ' + esc(a.risk || 'unrated') + '</span><span>fixes ' + list(a.fixes_checks) + '</span></div>'
-      + '<div class="txt">' + esc(a.title) + '</div><div class="row">' + esc(a.applies_to_assets.length) + ' asset(s) · ' + esc(a.blast_radius || '') + '</div></div>').join('') : '<div class="bp-empty">No Active Defense actions in this catalog.</div>';
+    $('sp-exceptions').innerHTML = cat.exceptions.length ? cat.exceptions.map((e) => '<div class="bp-item"><div class="row"><span class="bp-tag rs-excepted">' + esc(e.id) + '</span><span>checks ' + list(e.checks_touched) + '</span></div>'
+      + (e.text ? '<div class="txt">' + esc(e.text) + '</div>' : '') + (e.effect ? '<div class="row">' + esc(e.effect) + '</div>' : (e.text ? '' : '<div class="bp-muted">Text visible to the owner.</div>')) + '</div>').join('') : '<div class="bp-empty">No exceptions in this catalog.</div>';
+    $('sp-actions').innerHTML = cat.actions.length ? cat.actions.map((a) => '<div class="bp-item"><div class="row"><span class="bp-tag">' + esc(a.id) + '</span><span class="bp-tag bp-prov">' + esc(String(a.status || '').replace(/_/g, ' ')) + '</span><span>risk ' + esc(a.risk || 'unrated') + '</span><span>fixes ' + list(a.fixes_checks) + '</span></div>'
+      + (a.title ? '<div class="txt">' + esc(a.title) + '</div>' : '<div class="bp-muted">Details visible to the owner.</div>')
+      + (a.applies_to_assets ? '<div class="row">' + esc(a.applies_to_assets.length) + ' asset(s)' + (a.blast_radius ? ' · ' + esc(a.blast_radius) : '') + '</div>' : '') + '</div>').join('') : '<div class="bp-empty">No Active Defense actions in this catalog.</div>';
   }
 
   function renderAudit(rows) {
@@ -362,8 +366,8 @@
 
   function renderHardening(rows) {
     if (!rows.length) { $('sp-hardening').innerHTML = '<div class="bp-empty">None. Only Active Defense assets can record hardening writes, and no write actions exist yet.</div>'; return; }
-    $('sp-hardening').innerHTML = rows.map((h) => '<div class="bp-item"><div class="row"><span>' + esc(h.asset_id) + '</span><span>' + esc(h.action_id || '') + '</span><span>' + esc(h.agent) + '</span><span>' + esc(when(h.created_at)) + '</span></div><div class="txt">' + esc(h.change) + '</div>'
-      + '<dl class="bp-kv"><dt>Before</dt><dd>' + esc(h.before) + '</dd><dt>After</dt><dd>' + esc(h.after) + '</dd><dt>Rollback</dt><dd>' + esc(h.rollback) + '</dd></dl></div>').join('');
+    $('sp-hardening').innerHTML = rows.map((h) => '<div class="bp-item"><div class="row"><span>' + esc(h.asset_id) + '</span><span>' + esc(h.action_id || '') + '</span><span>' + esc(h.agent || '') + '</span><span>' + esc(when(h.created_at)) + '</span></div>'
+      + (h.change ? '<div class="txt">' + esc(h.change) + '</div><dl class="bp-kv"><dt>Before</dt><dd>' + esc(h.before) + '</dd><dt>After</dt><dd>' + esc(h.after) + '</dd><dt>Rollback</dt><dd>' + esc(h.rollback) + '</dd></dl>' : '<div class="bp-muted">Write details visible to the owner.</div>') + '</div>').join('');
   }
 
   async function loadDetail() {
@@ -381,7 +385,7 @@
             + '<td class="bp-map">' + list(c.soc2) + '</td><td class="bp-map">' + list(c.nist_csf) + '</td><td class="bp-map">' + list(c.nist_ai_rmf) + '</td></tr>').join('') + '</tbody></table></div>'
         : '<div class="bp-empty">No catalog checks apply to this asset.</div>';
       const md = a.metadata && Object.keys(a.metadata).length ? '<details class="bp-more"><summary>Metadata</summary><dl class="bp-kv">' + Object.entries(a.metadata).map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(Array.isArray(v) ? v.join(', ') : v) + '</dd>').join('') + '</dl></details>' : '';
-      const actions = a.actions && a.actions.length ? '<div class="bp-section"><span class="bp-label">Active Defense actions</span></div>' + a.actions.map((x) => '<div class="bp-muted" style="font-size:0.7rem"><b>' + esc(x.id) + '</b> ' + esc(x.title) + ' · fixes ' + list(x.fixes_checks) + ' · ' + esc(String(x.status).replace(/_/g, ' ')) + '</div>').join('') : '';
+      const actions = a.actions && a.actions.length ? '<div class="bp-section"><span class="bp-label">Active Defense actions</span></div>' + a.actions.map((x) => '<div class="bp-muted" style="font-size:0.7rem"><b>' + esc(x.id) + '</b> ' + esc(x.title || 'details visible to the owner') + ' · fixes ' + list(x.fixes_checks) + ' · ' + esc(String(x.status || '').replace(/_/g, ' ')) + '</div>').join('') : '';
       $('sp-detail').innerHTML = '<h3>' + esc(a.name) + ' ' + stTag(a.state) + '</h3>'
         + '<dl class="bp-kv"><dt>Id</dt><dd class="bp-mono">' + esc(a.id) + (a.aliases && a.aliases.length ? ' <span class="bp-muted">(also ' + esc(a.aliases.join(', ')) + ')</span>' : '') + '</dd>'
         + '<dt>Type</dt><dd>' + esc(a.type) + '</dd><dt>Tier</dt><dd>' + esc(a.tier || 'unset') + (a.in_scope ? '' : ' · out of scope') + '</dd><dt>Wave</dt><dd>' + esc(a.wave === null || a.wave === undefined ? 'unset' : a.wave) + '</dd>'

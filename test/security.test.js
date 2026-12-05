@@ -34,7 +34,7 @@ function session(brain, username, role) {
 }
 
 async function server(opts = {}) {
-  const { brain, store } = fresh();
+  const { brain, store } = fresh(opts);
   const app = express();
   app.use(express.json());
   const auth = createAuth({ brainStore: brain, mcpApiKey: KEY, bcrypt, logger: { log() {}, warn() {} } });
@@ -488,6 +488,13 @@ test('Active Defense needs Monitored first; hardening writes need Active Defense
     assert.equal(r.status, 403);
     r = await s.call('POST', `/api/security/approvals/${pending.id}`, { cookie: s.cookies.editor, body: { decision: 'approve' } });
     assert.equal(r.status, 403);
+    // Auth is checked before the decision body, so a bad decision is still 403 for anyone but the owner.
+    r = await s.call('POST', `/api/security/approvals/${pending.id}`, { cookie: s.cookies.viewer, body: { decision: 'maybe' } });
+    assert.equal(r.status, 403);
+    r = await s.call('POST', `/api/security/approvals/${pending.id}`, { cookie: s.cookies.editor, body: { decision: 'maybe' } });
+    assert.equal(r.status, 403);
+    r = await s.call('POST', `/api/security/approvals/${pending.id}`, { key: KEY, agent: 'builder', body: { decision: 'maybe' } });
+    assert.equal(r.status, 403);
     r = await s.call('POST', `/api/security/approvals/${pending.id}`, { cookie: s.cookies.owner, body: { decision: 'maybe' } });
     assert.equal(r.status, 400);
     r = await s.call('POST', `/api/security/approvals/${pending.id}`, { cookie: s.cookies.owner, body: { decision: 'approve' } });
@@ -753,5 +760,130 @@ test('portfolio read works for a viewer and reports who can approve', async () =
     assert.ok(r.json.asset.checks.every(c => Array.isArray(c.soc2) && Array.isArray(c.nist_csf)));
     r = await s.call('GET', '/api/security/audit/verify', { cookie: s.cookies.viewer });
     assert.equal(r.json.chain.ok, true);
+  } finally { await s.close(); }
+});
+
+test('a bad decision on approvals is 403 for non-owners and 400 only after the owner is recognized', async () => {
+  const s = await server();
+  try {
+    const req = await seedAndRequest(s);
+    for (const who of [
+      { cookie: s.cookies.viewer },
+      { cookie: s.cookies.editor },
+      { key: KEY, agent: 'builder' },
+    ]) {
+      const r = await s.call('POST', `/api/security/approvals/${req.id}`, { ...who, body: { decision: 'nope' } });
+      assert.equal(r.status, 403, JSON.stringify(r.json));
+    }
+    const r = await s.call('POST', `/api/security/approvals/${req.id}`, { cookie: s.cookies.owner, body: { decision: 'nope' } });
+    assert.equal(r.status, 400);
+    assert.match(r.json.error, /approve or deny/);
+    assert.equal(s.store.getRequest(req.id).status, 'pending');
+  } finally { await s.close(); }
+});
+
+test('host notes, exception text, action details and hardening payloads are only visible to the owner session', async () => {
+  const cat = normalizeCatalog({
+    ...CATALOG_FIXTURE,
+    exceptions: [{ id: 'E1', text: 'accepted risk until rebuild', effect: 'Half credit, no alert.', checks_touched: ['HOST-02'] }],
+    checks: CATALOG_FIXTURE.checks.map((c) => c.id === 'HOST-02' ? { ...c, notes: 'Inspect sshd -T as root', pass: 'PasswordAuthentication no', reads: { all: 'sshd -T | grep PasswordAuthentication' } } : c),
+  }, 'test');
+  const s = await server({ catalog: cat });
+  try {
+    s.store.importCatalogAssets();
+    // Catalog notes land on description; set a hardening note the viewer must not see.
+    s.store.db.prepare("UPDATE security_assets SET description = ?, verification = ?, metadata = ? WHERE id = ?")
+      .run('56 packages upgradable, reboot required, no LUKS, sshd PasswordAuthentication unset', 'verified live', JSON.stringify({ os: 'Ubuntu', sshd: 'unset' }), 'host-Box1');
+    const rq = s.store.requestStateChange({ asset_id: 'host-Box1', to_state: 'monitored', reason: 'watch the host' }, { requestedBy: 'builder', via: 'agent_key' });
+    s.store.approveRequest(rq.id, { decidedBy: 'owner', via: 'owner_session' });
+    const rq2 = s.store.requestStateChange({ asset_id: 'host-Box1', to_state: 'active_defense', reason: 'allow a recorded write' }, { requestedBy: 'builder', via: 'agent_key' });
+    s.store.approveRequest(rq2.id, { decidedBy: 'owner', via: 'owner_session' });
+    const hw = await s.call('POST', '/api/agent/security/hardening', { key: KEY, agent: 'builder', body: {
+      asset_id: 'host-Box1', action_id: 'AD-01', change: 'Disable password SSH', before: 'PasswordAuthentication yes', after: 'PasswordAuthentication no', rollback: 'Set it back to yes and reload sshd',
+    } });
+    assert.equal(hw.status, 200, JSON.stringify(hw.json));
+
+    const secrets = [/56 packages/, /no LUKS/, /PasswordAuthentication/, /accepted risk until rebuild/, /Half credit/, /Inspect sshd/, /sshd -T/, /Disable password SSH/];
+    function leaks(obj) { const t = JSON.stringify(obj); return secrets.filter((re) => re.test(t)).map((re) => re.toString()); }
+
+    for (const who of [{ cookie: s.cookies.viewer, label: 'viewer' }, { key: KEY, label: 'agent' }]) {
+      const catR = await s.call('GET', '/api/security/catalog', who);
+      assert.equal(catR.status, 200);
+      assert.equal(catR.json.catalog.notes_visible, false);
+      assert.equal(catR.json.catalog.counts.exceptions, 1);
+      assert.equal(catR.json.catalog.counts.actions, 1);
+      assert.equal(catR.json.catalog.exceptions[0].id, 'E1');
+      assert.equal(catR.json.catalog.exceptions[0].text, undefined);
+      assert.equal(catR.json.catalog.exceptions[0].effect, undefined);
+      assert.equal(catR.json.catalog.actions[0].id, 'AD-01');
+      assert.equal(catR.json.catalog.actions[0].title, undefined);
+      assert.equal(catR.json.catalog.actions[0].exact_change, undefined);
+      assert.equal(catR.json.catalog.actions[0].rollback, undefined);
+      assert.equal(catR.json.catalog.actions[0].preconditions, undefined);
+      assert.equal(catR.json.catalog.actions[0].blast_radius, undefined);
+      const host02 = catR.json.catalog.checks.find((c) => c.id === 'HOST-02');
+      assert.equal(host02.notes, undefined);
+      assert.equal(host02.reads, undefined);
+      assert.equal(host02.criteria, undefined);
+      assert.equal(host02.weight, 9);
+      assert.deepEqual(host02.soc2, ['CC6.1']);
+
+      const det = await s.call('GET', '/api/security/assets/host-Box1', who);
+      assert.equal(det.status, 200);
+      assert.equal(det.json.notes_visible, false);
+      assert.equal(det.json.asset.name, 'Box 1');
+      assert.equal(det.json.asset.tier, 1);
+      assert.equal(det.json.asset.state, 'active_defense');
+      assert.equal(det.json.asset.description, undefined);
+      assert.equal(det.json.asset.verification, undefined);
+      assert.equal(det.json.asset.metadata, undefined);
+      assert.equal(det.json.asset.actions[0].title, undefined);
+      assert.equal(det.json.asset.actions[0].exact_change, undefined);
+      assert.ok(!det.json.hardening[0].change && !det.json.hardening[0].before && !det.json.hardening[0].after && !det.json.hardening[0].rollback);
+      assert.equal(det.json.hardening[0].asset_id, 'host-Box1');
+      assert.deepEqual(leaks(det.json), [], who.label + ' asset detail leaked ' + leaks(det.json));
+      assert.deepEqual(leaks(catR.json), [], who.label + ' catalog leaked ' + leaks(catR.json));
+
+      const hard = await s.call('GET', '/api/security/hardening', who);
+      assert.equal(hard.json.notes_visible, false);
+      assert.equal(hard.json.hardening[0].before, undefined);
+      assert.deepEqual(leaks(hard.json), [], who.label + ' hardening leaked');
+
+      const pf = await s.call('GET', '/api/security/portfolio', who);
+      assert.equal(pf.json.viewer.notesVisible, false);
+      assert.equal(pf.json.viewer.canApprove, false);
+      const row = pf.json.assets.find((a) => a.id === 'host-Box1');
+      assert.equal(row.name, 'Box 1');
+      assert.equal(row.tier, 1);
+      assert.equal(row.description, undefined);
+      assert.deepEqual(leaks(pf.json), [], who.label + ' portfolio leaked');
+
+      const exp = await s.call('GET', '/api/security/audit/export?format=json', who);
+      assert.equal(exp.json.notes_visible, false);
+      assert.ok(exp.json.audit.every((e) => !e.change || (e.change.before === undefined && e.change.after === undefined && e.change.rollback === undefined)));
+      assert.deepEqual(leaks(exp.json), [], who.label + ' audit export leaked');
+    }
+
+    // Owner session still sees the notes and payloads.
+    const catO = await s.call('GET', '/api/security/catalog', { cookie: s.cookies.owner });
+    assert.equal(catO.json.catalog.notes_visible, true);
+    assert.match(catO.json.catalog.exceptions[0].text, /accepted risk/);
+    assert.match(catO.json.catalog.actions[0].title, /SSH/);
+    assert.ok(catO.json.catalog.checks.find((c) => c.id === 'HOST-02').notes);
+    const detO = await s.call('GET', '/api/security/assets/host-Box1', { cookie: s.cookies.owner });
+    assert.equal(detO.json.notes_visible, true);
+    assert.match(detO.json.asset.description, /56 packages/);
+    assert.match(detO.json.hardening[0].before, /PasswordAuthentication yes/);
+    const hardO = await s.call('GET', '/api/security/hardening', { cookie: s.cookies.owner });
+    assert.equal(hardO.json.notes_visible, true);
+    assert.match(hardO.json.hardening[0].rollback, /reload sshd/);
+
+    // Agents can still post results on an enabled asset.
+    const rec = await s.call('POST', '/api/agent/security/results', { key: KEY, agent: 'builder', body: { asset_id: 'host-Box1', check_id: 'HOST-02', status: 'fail', evidence: 'PasswordAuthentication yes' } });
+    assert.equal(rec.status, 200, JSON.stringify(rec.json));
+
+    // An admin cookie plus an agent key is treated as an agent: notes stay hidden.
+    const mixed = await s.call('GET', '/api/security/catalog', { cookie: s.cookies.owner, key: KEY });
+    assert.equal(mixed.json.catalog.notes_visible, false);
   } finally { await s.close(); }
 });
