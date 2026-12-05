@@ -1,148 +1,501 @@
 {
-  "_readme": "Starter security check catalog. Weights are provisional until the security owner reviews them. To change weights or checks on a host without a deploy, copy this file to data/security-checks.json and edit it there; that copy wins when present. Status values: pass, warn, fail, unknown, not_applicable.",
-  "version": "2026-12-05.1",
-  "provisional": true,
-  "status_values": { "pass": 1, "warn": 0.5, "fail": 0 },
+  "schema": "overclaw.security.catalog/1",
+  "catalog_version": "example-1",
+  "generated_at": "2026-12-05",
+  "owner": "",
+  "status": "Example catalog shipped with OverClaw. Put your own catalog at data/security-catalog.json; it replaces this file and stays out of git.",
+  "states": [
+    {
+      "id": "not_enabled",
+      "label": "Not enabled"
+    },
+    {
+      "id": "monitored",
+      "label": "Monitored"
+    },
+    {
+      "id": "active_defense",
+      "label": "Active Defense"
+    }
+  ],
+  "result_states": {
+    "pass": {
+      "credit": 1.0
+    },
+    "warn": {
+      "credit": 0.5
+    },
+    "fail": {
+      "credit": 0.0
+    },
+    "excepted": {
+      "credit": 0.5
+    },
+    "unknown": {
+      "credit": null
+    },
+    "n_a": {
+      "credit": null
+    }
+  },
+  "scoring": {
+    "caps": {
+      "critical_fail": 59,
+      "two_or_more_weight_ge_8_fail": 69,
+      "one_weight_ge_8_fail": 79
+    },
+    "tier_weights": {
+      "1": 3,
+      "2": 2,
+      "3": 1
+    }
+  },
+  "asset_types": [
+    {
+      "id": "website",
+      "label": "Public website",
+      "credential_and_access": "Anonymous HTTPS reads only."
+    },
+    {
+      "id": "linux-host",
+      "label": "Linux host",
+      "credential_and_access": "Read-only probe user over SSH."
+    },
+    {
+      "id": "cloud-account",
+      "label": "Cloud or SaaS account",
+      "credential_and_access": "Read-only API token."
+    }
+  ],
   "checks": [
     {
-      "id": "tls_valid",
-      "category": "tls",
-      "title": "TLS certificate is trusted and matches the host",
-      "weight": 3,
-      "source": "overclaw_probe",
-      "applies_to": ["service", "app", "endpoint"],
-      "max_age_hours": 48,
-      "remediation": "Renew or reissue the certificate for this hostname."
+      "id": "WEB-01",
+      "name": "TLS certificate expiry",
+      "applies_to": [
+        "website",
+        "service",
+        "app",
+        "endpoint"
+      ],
+      "reads": {
+        "all": "See the check name; the reader records what it observed, never a secret."
+      },
+      "weight": 9,
+      "critical": false,
+      "frequency": "6h",
+      "frequency_seconds": 21600,
+      "soc2": [
+        "CC6.7"
+      ],
+      "nist_csf": [
+        "PR.DS-02"
+      ],
+      "nist_ai_rmf": [],
+      "source": "direct",
+      "notes": "",
+      "applies_when": "",
+      "critical_when": "Certificate expired or under 3 days left",
+      "pass": "More than 30 days left",
+      "warn": "15 to 30 days left",
+      "fail": "14 days or less, untrusted, or expired"
     },
     {
-      "id": "tls_expiry",
-      "category": "tls",
-      "title": "TLS certificate has more than 14 days left (warn under 30)",
-      "weight": 3,
-      "source": "overclaw_probe",
-      "applies_to": ["service", "app", "endpoint"],
-      "max_age_hours": 48,
-      "remediation": "Renew the certificate before it expires, or fix auto-renewal."
+      "id": "WEB-03",
+      "name": "HTTP redirects to HTTPS",
+      "applies_to": [
+        "website",
+        "service",
+        "app",
+        "endpoint"
+      ],
+      "reads": {
+        "all": "See the check name; the reader records what it observed, never a secret."
+      },
+      "weight": 5,
+      "critical": false,
+      "frequency": "6h",
+      "frequency_seconds": 21600,
+      "soc2": [
+        "CC6.7"
+      ],
+      "nist_csf": [
+        "PR.DS-02"
+      ],
+      "nist_ai_rmf": [],
+      "source": "direct",
+      "notes": "",
+      "applies_when": "",
+      "critical_when": "",
+      "pass": "301 or 308 to https on the same host, or port 80 closed",
+      "warn": "302 or 307 to https",
+      "fail": "200 over plain HTTP or no redirect"
     },
     {
-      "id": "hdr_hsts",
-      "category": "http_headers",
-      "title": "Strict-Transport-Security header is set",
+      "id": "WEB-04",
+      "name": "HSTS header",
+      "applies_to": [
+        "website",
+        "service",
+        "app",
+        "endpoint"
+      ],
+      "reads": {
+        "all": "See the check name; the reader records what it observed, never a secret."
+      },
+      "weight": 5,
+      "critical": false,
+      "frequency": "6h",
+      "frequency_seconds": 21600,
+      "soc2": [
+        "CC6.7"
+      ],
+      "nist_csf": [
+        "PR.DS-02"
+      ],
+      "nist_ai_rmf": [],
+      "source": "direct",
+      "notes": "",
+      "applies_when": "",
+      "critical_when": "",
+      "pass": "max-age 31536000 or more",
+      "warn": "Present with a shorter max-age",
+      "fail": "Absent"
+    },
+    {
+      "id": "WEB-05",
+      "name": "Security headers",
+      "applies_to": [
+        "website",
+        "service",
+        "app",
+        "endpoint"
+      ],
+      "reads": {
+        "all": "See the check name; the reader records what it observed, never a secret."
+      },
+      "weight": 4,
+      "critical": false,
+      "frequency": "6h",
+      "frequency_seconds": 21600,
+      "soc2": [
+        "CC6.6"
+      ],
+      "nist_csf": [
+        "PR.PS-01"
+      ],
+      "nist_ai_rmf": [],
+      "source": "direct",
+      "notes": "",
+      "applies_when": "",
+      "critical_when": "",
+      "pass": "4 or 5 of nosniff, framing, Referrer-Policy, CSP, Permissions-Policy",
+      "warn": "2 or 3 present",
+      "fail": "0 or 1 present"
+    },
+    {
+      "id": "WEB-06",
+      "name": "No version disclosure",
+      "applies_to": [
+        "website",
+        "service",
+        "app",
+        "endpoint"
+      ],
+      "reads": {
+        "all": "See the check name; the reader records what it observed, never a secret."
+      },
       "weight": 2,
-      "source": "overclaw_probe",
-      "applies_to": ["service", "app", "endpoint"],
-      "max_age_hours": 48,
-      "remediation": "Send Strict-Transport-Security with max-age of at least 15552000."
+      "critical": false,
+      "frequency": "24h",
+      "frequency_seconds": 86400,
+      "soc2": [
+        "CC6.6"
+      ],
+      "nist_csf": [
+        "PR.PS-01"
+      ],
+      "nist_ai_rmf": [],
+      "source": "direct",
+      "notes": "",
+      "applies_when": "",
+      "critical_when": "",
+      "pass": "No product version in Server or X-Powered-By",
+      "warn": "Product name without version",
+      "fail": "Product and version"
     },
     {
-      "id": "hdr_nosniff",
-      "category": "http_headers",
-      "title": "X-Content-Type-Options is nosniff",
-      "weight": 1,
-      "source": "overclaw_probe",
-      "applies_to": ["service", "app", "endpoint"],
-      "max_age_hours": 48,
-      "remediation": "Send X-Content-Type-Options: nosniff."
+      "id": "HOST-01",
+      "name": "Security patches applied",
+      "applies_to": [
+        "linux-host",
+        "node"
+      ],
+      "reads": {
+        "all": "See the check name; the reader records what it observed, never a secret."
+      },
+      "weight": 8,
+      "critical": false,
+      "frequency": "24h",
+      "frequency_seconds": 86400,
+      "soc2": [
+        "CC7.1",
+        "CC8.1"
+      ],
+      "nist_csf": [
+        "ID.RA-01",
+        "PR.PS-02"
+      ],
+      "nist_ai_rmf": [],
+      "source": "direct",
+      "notes": "",
+      "applies_when": "",
+      "critical_when": "A pending update for a known exploited vulnerability is older than 3 days",
+      "pass": "No pending security updates",
+      "warn": "Pending updates under 7 days old",
+      "fail": "Pending security updates over 7 days old"
     },
     {
-      "id": "hdr_frame",
-      "category": "http_headers",
-      "title": "Framing is restricted (X-Frame-Options or CSP frame-ancestors)",
-      "weight": 1,
-      "source": "overclaw_probe",
-      "applies_to": ["service", "app", "endpoint"],
-      "max_age_hours": 48,
-      "remediation": "Send X-Frame-Options: DENY or SAMEORIGIN, or a CSP frame-ancestors directive."
+      "id": "HOST-02",
+      "name": "SSH password login disabled",
+      "applies_to": [
+        "linux-host",
+        "node"
+      ],
+      "reads": {
+        "all": "See the check name; the reader records what it observed, never a secret."
+      },
+      "weight": 9,
+      "critical": true,
+      "frequency": "24h",
+      "frequency_seconds": 86400,
+      "soc2": [
+        "CC6.1"
+      ],
+      "nist_csf": [
+        "PR.AA-03"
+      ],
+      "nist_ai_rmf": [],
+      "source": "direct",
+      "notes": "",
+      "applies_when": "",
+      "critical_when": "",
+      "pass": "PasswordAuthentication no and root login off",
+      "warn": "Root login by key only",
+      "fail": "Password login allowed"
     },
     {
-      "id": "hdr_csp",
-      "category": "http_headers",
-      "title": "Content-Security-Policy is set",
-      "weight": 1,
-      "source": "overclaw_probe",
-      "applies_to": ["service", "app", "endpoint"],
-      "max_age_hours": 48,
-      "remediation": "Add a Content-Security-Policy, starting in report-only mode if needed."
+      "id": "HOST-03",
+      "name": "Host firewall on, default deny inbound",
+      "applies_to": [
+        "linux-host",
+        "node"
+      ],
+      "reads": {
+        "all": "See the check name; the reader records what it observed, never a secret."
+      },
+      "weight": 7,
+      "critical": false,
+      "frequency": "24h",
+      "frequency_seconds": 86400,
+      "soc2": [
+        "CC6.6"
+      ],
+      "nist_csf": [
+        "PR.IR-01"
+      ],
+      "nist_ai_rmf": [],
+      "source": "direct",
+      "notes": "",
+      "applies_when": "",
+      "critical_when": "",
+      "pass": "Firewall active with default deny",
+      "warn": "Active with broad allow rules",
+      "fail": "Inactive"
     },
     {
-      "id": "hdr_referrer",
-      "category": "http_headers",
-      "title": "Referrer-Policy is set",
-      "weight": 0.5,
-      "source": "overclaw_probe",
-      "applies_to": ["service", "app", "endpoint"],
-      "max_age_hours": 48,
-      "remediation": "Send Referrer-Policy: strict-origin-when-cross-origin or stricter."
+      "id": "SEC-01",
+      "name": "No secrets in code, logs or config",
+      "applies_to": [
+        "all"
+      ],
+      "reads": {
+        "all": "See the check name; the reader records what it observed, never a secret."
+      },
+      "weight": 10,
+      "critical": true,
+      "frequency": "24h",
+      "frequency_seconds": 86400,
+      "soc2": [
+        "CC6.1",
+        "CC6.7"
+      ],
+      "nist_csf": [
+        "PR.DS-01"
+      ],
+      "nist_ai_rmf": [],
+      "source": "direct",
+      "notes": "",
+      "applies_when": "",
+      "critical_when": "",
+      "pass": "Scanner finds no live secret",
+      "warn": "Finding under triage",
+      "fail": "Live secret found"
     },
     {
-      "id": "patches_current",
-      "category": "patches",
-      "title": "OS and runtime security patches are current",
-      "weight": 3,
-      "source": "agent",
-      "applies_to": ["node", "service", "platform", "app"],
-      "max_age_hours": 192,
-      "remediation": "Apply pending security updates in a maintenance window, then re-check."
+      "id": "BAK-01",
+      "name": "Backups fresh and restorable",
+      "applies_to": [
+        "linux-host",
+        "node",
+        "service",
+        "app"
+      ],
+      "reads": {
+        "all": "See the check name; the reader records what it observed, never a secret."
+      },
+      "weight": 8,
+      "critical": false,
+      "frequency": "24h",
+      "frequency_seconds": 86400,
+      "soc2": [
+        "A1.2",
+        "CC7.5"
+      ],
+      "nist_csf": [
+        "PR.DS-11",
+        "RC.RP-03"
+      ],
+      "nist_ai_rmf": [],
+      "source": "direct",
+      "notes": "",
+      "applies_when": "",
+      "critical_when": "",
+      "pass": "Backup under 26 hours old and restore tested in 30 days",
+      "warn": "Backup fresh, restore test older",
+      "fail": "No backup in 26 hours"
     },
     {
-      "id": "open_ports",
-      "category": "network",
-      "title": "Only expected ports are reachable",
-      "weight": 3,
-      "source": "agent",
-      "applies_to": ["node", "service", "platform"],
-      "max_age_hours": 192,
-      "remediation": "Close or firewall unexpected listeners; bind private services to localhost or the tailnet."
+      "id": "DEP-01",
+      "name": "No critical dependency vulnerabilities",
+      "applies_to": [
+        "app",
+        "service"
+      ],
+      "reads": {
+        "all": "See the check name; the reader records what it observed, never a secret."
+      },
+      "weight": 7,
+      "critical": false,
+      "frequency": "24h",
+      "frequency_seconds": 86400,
+      "soc2": [
+        "CC7.1"
+      ],
+      "nist_csf": [
+        "ID.RA-01"
+      ],
+      "nist_ai_rmf": [],
+      "source": "direct",
+      "notes": "",
+      "applies_when": "",
+      "critical_when": "",
+      "pass": "No open critical or high advisories",
+      "warn": "High advisories under 30 days old",
+      "fail": "Critical advisory open"
     },
     {
-      "id": "auth_2fa",
-      "category": "auth",
-      "title": "Admin and console access require strong auth with 2FA",
-      "weight": 3,
-      "source": "agent",
-      "applies_to": ["node", "service", "platform", "app"],
-      "max_age_hours": 720,
-      "remediation": "Turn on 2FA or SSO for every admin account and remove shared logins."
+      "id": "IAM-01",
+      "name": "MFA on admin accounts",
+      "applies_to": [
+        "cloud-account",
+        "platform"
+      ],
+      "reads": {
+        "all": "See the check name; the reader records what it observed, never a secret."
+      },
+      "weight": 10,
+      "critical": true,
+      "frequency": "24h",
+      "frequency_seconds": 86400,
+      "soc2": [
+        "CC6.1"
+      ],
+      "nist_csf": [
+        "PR.AA-03"
+      ],
+      "nist_ai_rmf": [],
+      "source": "direct",
+      "notes": "",
+      "applies_when": "",
+      "critical_when": "",
+      "pass": "Every admin has MFA",
+      "warn": "An admin without MFA under 7 days old",
+      "fail": "Admin without MFA"
     },
     {
-      "id": "secrets_exposure",
-      "category": "secrets",
-      "title": "No secrets exposed in code, config, logs or public responses",
-      "weight": 3,
-      "source": "agent",
-      "applies_to": ["node", "service", "platform", "app"],
-      "max_age_hours": 192,
-      "remediation": "Rotate any exposed secret, move it to a secret manager and scrub history."
+      "id": "LOG-01",
+      "name": "Audit logging enabled",
+      "applies_to": [
+        "cloud-account",
+        "platform"
+      ],
+      "reads": {
+        "all": "See the check name; the reader records what it observed, never a secret."
+      },
+      "weight": 4,
+      "critical": false,
+      "frequency": "24h",
+      "frequency_seconds": 86400,
+      "soc2": [
+        "CC7.2"
+      ],
+      "nist_csf": [
+        "DE.CM-01"
+      ],
+      "nist_ai_rmf": [],
+      "source": "direct",
+      "notes": "",
+      "applies_when": "",
+      "critical_when": "",
+      "pass": "Audit logs on and retained 90 days or more",
+      "warn": "Retention under 90 days",
+      "fail": "Audit logs off"
     },
     {
-      "id": "backups_recent",
-      "category": "backups",
-      "title": "Backups ran in the expected window and a restore was tested",
-      "weight": 2,
-      "source": "agent",
-      "applies_to": ["node", "service", "app"],
-      "max_age_hours": 192,
-      "remediation": "Fix the backup job and run a test restore."
-    },
-    {
-      "id": "deps_cves",
-      "category": "dependencies",
-      "title": "No open critical or high dependency CVEs",
-      "weight": 2,
-      "source": "agent",
-      "applies_to": ["service", "app"],
-      "max_age_hours": 192,
-      "remediation": "Upgrade or patch the affected dependencies and redeploy."
-    },
-    {
-      "id": "logging_enabled",
-      "category": "logging",
-      "title": "Access and audit logging is on and retained",
-      "weight": 1,
-      "source": "agent",
-      "applies_to": ["node", "service", "platform", "app"],
-      "max_age_hours": 720,
-      "remediation": "Enable access and audit logs with at least 30 days of retention."
+      "id": "OC-01",
+      "name": "Enablement state matches audit log",
+      "applies_to": [
+        "service"
+      ],
+      "reads": {
+        "all": "See the check name; the reader records what it observed, never a secret."
+      },
+      "weight": 8,
+      "critical": true,
+      "frequency": "15m",
+      "frequency_seconds": 900,
+      "soc2": [
+        "CC6.1",
+        "CC8.1"
+      ],
+      "nist_csf": [
+        "GV.OV-01"
+      ],
+      "nist_ai_rmf": [
+        "GOVERN 1.4"
+      ],
+      "source": "direct",
+      "notes": "",
+      "applies_when": "",
+      "critical_when": "",
+      "pass": "Every enabled asset has a matching approval event",
+      "warn": "Approval event slightly older than the state change",
+      "fail": "Asset enabled with no approval event",
+      "runner": "enablement_integrity"
     }
-  ]
+  ],
+  "assets": [],
+  "exceptions": [],
+  "active_defense_actions": [],
+  "deferred_candidates": []
 }

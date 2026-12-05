@@ -3061,7 +3061,12 @@ registerLineageRoutes(app, { store: lineageStore, brainStore, agentAuth: agentAp
 // ---------------------------------------------------------------------------
 let securityStore = null;
 try {
-  if (brainStore) securityStore = new SecurityStore(brainStore.db, { catalog: loadCatalog() });
+  if (brainStore) {
+    securityStore = new SecurityStore(brainStore.db, { catalog: loadCatalog() });
+    const c = securityStore.catalog;
+    const imp = securityStore.importCatalogAssets();
+    console.log(`Security catalog ${c.version} (${c.source}): ${c.checks.length} checks, ${imp.catalog_assets} catalog assets, ${imp.created} added`);
+  }
 } catch (err) {
   console.warn(`Security store init failed: ${err.message}`);
 }
@@ -3089,13 +3094,27 @@ const security = registerSecurityRoutes(app, {
 if (securityStore) {
   // Discovery and a daily snapshot at start, then every 6 hours. Probes only
   // touch enabled assets with an https URL, read-only.
+  const reloadCatalog = () => {
+    try {
+      const next = loadCatalog();
+      if (next.hash && next.hash !== securityStore.catalog.hash) {
+        securityStore.setCatalog(next);
+        securityStore.importCatalogAssets();
+        console.log(`Security catalog reloaded: ${next.version} (${next.source})`);
+      }
+    } catch (err) { console.warn(`Security catalog reload failed: ${err.message}`); }
+  };
   const securityTick = async () => {
+    reloadCatalog();
     try { await security.discover(); } catch (err) { console.warn(`Security discovery failed: ${err.message}`); }
     try { await security.probeAll(); } catch (err) { console.warn(`Security probe failed: ${err.message}`); }
     try { securityStore.snapshot(); } catch (err) { console.warn(`Security snapshot failed: ${err.message}`); }
   };
   setTimeout(securityTick, 15 * 1000).unref();
   setInterval(securityTick, 6 * 3600 * 1000).unref();
+  setInterval(async () => {
+    try { await security.probeFrequent(); } catch (err) { console.warn(`Security frequent probe failed: ${err.message}`); }
+  }, 15 * 60 * 1000).unref();
 }
 
 // ---------------------------------------------------------------------------
