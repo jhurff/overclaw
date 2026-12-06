@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <%- include('partials/document-head') %>
+
+    </head>
+<body>
+    <%- include('partials/app-header') %>
+
+    <div class="oc-main-content">
+<%- include('partials/sidebar', { currentPath: typeof currentPath !== 'undefined' ? currentPath : '/releases' }) %>
+
+        <main class="oc-dashboard-area">
+          <style>
+            .sw-section { font-size:.7rem; font-weight:700; letter-spacing:.12em; text-transform:uppercase; color:var(--oc-text-faint); padding:.6rem 0 .5rem; border-bottom:1px solid var(--oc-border); margin-bottom:.75rem; }
+            .rel-card { background:var(--oc-bg-card); border:1px solid var(--oc-border); border-radius:10px; padding:1rem 1.15rem; margin-bottom:1rem; max-width:980px; }
+            .rel-card h3 { margin:0 0 .6rem; font-size:.85rem; color:var(--oc-text-heading); }
+            .rel-table { width:100%; border-collapse:collapse; }
+            .rel-table th { text-align:left; font-size:.7rem; font-weight:600; color:var(--oc-text-muted); padding:.4rem .6rem .4rem 0; vertical-align:top; white-space:nowrap; }
+            .rel-table td { font-size:.8rem; color:var(--oc-text); padding:.4rem .6rem .4rem 0; vertical-align:top; word-break:break-word; }
+            .rel-table tr + tr th, .rel-table tr + tr td { border-top:1px solid var(--oc-border); }
+            .rel-table code { font-size:.76rem; color:var(--oc-info-text); }
+            .rel-table a, .rel-note a { color:var(--oc-text-link); text-decoration:none; }
+            .rel-table a:hover, .rel-note a:hover { color:var(--oc-text); }
+            .rel-sub { display:block; font-size:.7rem; color:var(--oc-text-muted); margin-top:.1rem; }
+            .rel-note { font-size:.75rem; color:var(--oc-text-muted); margin:.4rem 0 0; }
+            .rel-warn { color:var(--oc-warning-text); }
+            .rel-ok { color:var(--oc-success-text); }
+            .rel-scroll { overflow-x:auto; }
+            .rel-pill { display:inline-block; font-size:.68rem; padding:.05rem .45rem; border:1px solid var(--oc-border-strong); border-radius:999px; color:var(--oc-text-muted); margin-left:.35rem; }
+          </style>
+
+          <% if (error) { %>
+            <div class="rel-card"><p class="rel-warn"><%= error %></p></div>
+          <% } else { %>
+            <% snapshot.apps.forEach(function (app) { %>
+              <div class="sw-section"><%= app.name %> <span class="rel-pill"><%= app.repo %></span> <span class="rel-pill">branch <%= app.deployBranch %></span></div>
+
+              <div class="rel-card">
+                <h3>Release and deploy</h3>
+                <table class="rel-table">
+                  <tr>
+                    <th>Latest release</th>
+                    <td>
+                      <% if (app.github.release) { %>
+                        <% if (app.github.release.url) { %><a href="<%= app.github.release.url %>"><code><%= app.github.release.tag %></code></a><% } else { %><code><%= app.github.release.tag %></code><% } %>
+                        at <code><%= app.github.release.short || 'unknown' %></code>
+                        <% if (app.github.release.publishedAt) { var rt = fmtTime(app.github.release.publishedAt); %><span class="rel-sub"><%= rt.utc %> (<%= rt.local %>)</span><% } %>
+                      <% } else { %><span class="rel-warn">unavailable</span><% } %>
+                    </td>
+                  </tr>
+                  <tr>
+                    <th>Latest successful deploy</th>
+                    <td>
+                      <% if (app.github.deploy) { var dt = fmtTime(app.github.deploy.time); %>
+                        <a href="<%= app.github.deploy.url %>">run <%= app.github.deploy.id %></a>
+                        at <code><%= app.github.deploy.short %></code>
+                        <span class="rel-sub"><%= dt.utc %> (<%= dt.local %>), <%= app.github.deploy.event %> on <%= app.deployBranch %></span>
+                      <% } else { %><span class="rel-warn">unavailable</span><% } %>
+                    </td>
+                  </tr>
+                </table>
+                <% if (app.github.errors.length) { %>
+                  <p class="rel-note rel-warn">GitHub: <%= app.github.errors.join('; ') %></p>
+                <% } %>
+                <p class="rel-note">One deploy workflow ships every service below. Admin and app only redeploy when their own files change.</p>
+              </div>
+
+              <div class="rel-card">
+                <h3>Latest commits on <%= app.deployBranch %></h3>
+                <% if (app.github.commits.length) { %>
+                  <div class="rel-scroll">
+                  <table class="rel-table">
+                    <% app.github.commits.forEach(function (c) { var ct = fmtTime(c.date); %>
+                      <tr>
+                        <td><% if (c.url) { %><a href="<%= c.url %>"><code><%= c.short %></code></a><% } else { %><code><%= c.short %></code><% } %></td>
+                        <td><%= c.message %><span class="rel-sub"><%= c.author %>, <%= ct.utc %> (<%= ct.local %>)</span></td>
+                      </tr>
+                    <% }) %>
+                  </table>
+                  </div>
+                <% } else { %>
+                  <p class="rel-warn">commits: <%= app.github.errors.length ? 'unavailable' : 'none found' %></p>
+                <% } %>
+              </div>
+
+              <div class="rel-card">
+                <h3>Cloud Run services</h3>
+                <div class="rel-scroll">
+                <table class="rel-table">
+                  <tr><th>Service</th><th>Live revision</th><th>Traffic</th><th>Image</th><th>Rollback revision</th></tr>
+                  <% app.services.forEach(function (s) { %>
+                    <tr>
+                      <td><strong><%= s.name %></strong><% if (s.role) { %><span class="rel-sub"><%= s.role %></span><% } %>
+                        <% if (s.cloudRun) { %><span class="rel-sub"><%= s.cloudRun.project %> / <%= s.cloudRun.region %></span><% } %></td>
+                      <% if (s.revisionStatus === 'ok') { %>
+                        <td><code><%= s.live.revision %></code><% if (s.live.sha) { %><span class="rel-sub">commit <code><%= s.live.sha.slice(0, 7) %></code></span><% } %></td>
+                        <td><%= s.live.trafficPercent == null ? 'unknown' : s.live.trafficPercent + '%' %></td>
+                        <td><code><%= s.live.image || 'unknown' %></code></td>
+                        <td>
+                          <% if (s.rollback) { %><code><%= s.rollback.revision %></code><span class="rel-sub"><%= s.rollback.from %></span>
+                          <% } else { %><span class="rel-warn">none found</span><% } %>
+                        </td>
+                      <% } else { %>
+                        <td colspan="2" class="rel-warn">revision: <%= s.revisionNote %>
+                          <% if (s.probe && (s.probe.revision || s.probe.version)) { %>
+                            <span class="rel-sub rel-ok">public probe: <% if (s.probe.revision) { %><code><%= s.probe.revision %></code><% } %><% if (s.probe.version) { %> version <code><%= s.probe.version %></code><% } %></span>
+                          <% } %>
+                        </td>
+                        <td class="rel-warn">image: unavailable</td>
+                        <td>
+                          <span class="rel-warn">rollback: unavailable</span>
+                          <% if (s.rollbackFallback) { %><span class="rel-sub">previous deploy <a href="<%= s.rollbackFallback.url %>"><code><%= s.rollbackFallback.short %></code></a></span><% } %>
+                        </td>
+                      <% } %>
+                    </tr>
+                  <% }) %>
+                </table>
+                </div>
+                <p class="rel-note">Rollback is the previous ready revision, or the revision tagged rollback by the deploy workflow.</p>
+              </div>
+            <% }) %>
+            <% var gt = fmtTime(snapshot.generatedAt); %>
+            <p class="rel-note">Read only. Refreshed at most every <%= snapshot.refreshSeconds %> seconds. Generated <%= gt.utc %> (<%= gt.local %>). JSON: <a href="/api/releases">/api/releases</a>.</p>
+          <% } %>
+        </main>
+    </div>
+
+    <script>
+      
+    </script>
+<%- include('partials/chrome-end') %>
+</body>
+</html>

@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "refreshSeconds": 90,
+  "commitLimit": 5,
+  "apps": [
+    {
+      "id": "here2fish",
+      "name": "Here2Fish",
+      "repo": "Here2Fish/here2fish",
+      "private": true,
+      "deployBranch": "main",
+      "deployWorkflow": "deploy.yml",
+      "releaseTagPattern": "^v[0-9]+$",
+      "services": [
+        {
+          "id": "app",
+          "name": "app",
+          "role": "Customer web",
+          "cloudRun": { "project": "here2fish-prod", "region": "us-central1", "service": "app-here2fish-prod" }
+        },
+        {
+          "id": "api",
+          "name": "api",
+          "role": "API",
+          "cloudRun": { "project": "here2fish-prod", "region": "us-central1", "service": "api-here2fish-prod" },
+          "probe": { "url": "https://api.here2fish.com/", "revisionPath": "debug.revision", "versionPath": "version" }
+        },
+        {
+          "id": "admin",
+          "name": "admin",
+          "role": "Admin UI",
+          "cloudRun": { "project": "here2fish-prod", "region": "us-central1", "service": "admin-here2fish-prod" }
+        }
+      ]
+    }
+  ]
+}
