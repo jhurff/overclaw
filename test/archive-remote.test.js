@@ -150,6 +150,8 @@ test('push: happy path commits through the store, signed receipt, inbox cleaned,
   assert.deepStrictEqual((await t.objects.list('inbox/')).map(o => o.key), []);
   const body = await receiptOf(t, res.uploadId);
   assert.strictEqual(body.status, 'committed'); assert.strictEqual(body.archiveId, res.id);
+  assert.ok(/^[a-f0-9]{64}$/.test(body.manifestSha256), 'receipt includes manifestSha256');
+  assert.strictEqual(body.objectKey, R.P.receipt('alpha', res.uploadId));
   assert.ok(fs.existsSync(dir), 'folder kept without --delete-local');
   // prefix isolation: the pilot cannot read another agent, list, delete or write a receipt
   await assert.rejects(t.pilot.getBuffer('receipts/beta/x.json'), e => e.code === 'forbidden');
@@ -220,6 +222,48 @@ test('host re-scan: a private key the client did not report gets a signed reject
   assert.strictEqual((await t.store.listRecords('alpha')).length, 0);
   assert.deepStrictEqual(await t.objects.list('inbox/'), []);
   assert.deepStrictEqual(fs.readdirSync(path.join(t.root, '.remote', 'tmp', 'alpha')), [], 'temp extract removed');
+});
+
+test('host re-scan: a private key under node_modules/ or .cache/ is still rejected', { skip }, async () => {
+  const PK = ['OPENSSH', 'PRIVATE', 'KEY'].join(' ');
+  const key = Buffer.from(`-----BEGIN ${PK}-----\n${'A'.repeat(70)}\n-----END ${PK}-----\n`);
+  const ok = Buffer.from('fine\n');
+  for (const hidden of ['node_modules/pkg/id_ed25519', '.cache/tmp/id_ed25519']) {
+    const t = setup();
+    const dirs = [];
+    const parts = hidden.split('/');
+    for (let i = 0; i < parts.length - 1; i++) dirs.push(parts.slice(0, i + 1).join('/'));
+    const files = [fileEntry('notes.txt', ok), fileEntry(hidden, key), ...dirs.map(d => ({ path: d, type: 'dir', size: 0, mode: 493, mtime: '2026-12-06T00:00:00.000Z' }))];
+    const manifest = baseManifest(files);
+    const mBuf = Buffer.from(JSON.stringify(manifest));
+    const tarBuf = Buffer.concat([
+      tarEntry('manifest.json', { data: mBuf }),
+      tarEntry('proj/', { type: '5' }),
+      tarEntry('proj/notes.txt', { data: ok }),
+      ...dirs.map(d => tarEntry('proj/' + d + '/', { type: '5' })),
+      tarEntry('proj/' + hidden, { data: key }),
+      tarEnd(),
+    ]);
+    const { id } = await craftUpload(t, { manifest, tarBuf });
+    const r = await t.host.pollOnce();
+    assert.strictEqual(r.uploads[0].status, 'rejected', hidden);
+    assert.strictEqual(r.uploads[0].code, 'secret_found', hidden);
+    assert.strictEqual((await receiptOf(t, id)).code, 'secret_found');
+    assert.strictEqual((await t.store.listRecords('alpha')).length, 0, hidden);
+  }
+});
+
+test('push --delete-local still works when the folder has a default-excluded directory', { skip }, async () => {
+  const t = setup();
+  const { dir } = makeFolder({ 'a.txt': 'keep\n', 'node_modules/pkg/index.js': 'module.exports = 1;\n' });
+  const res = await R.pushRemote({ folder: dir, cfg: t.clientCfg, objects: t.pilot, opts: opts({ deleteLocal: true }), sleep: t.tick });
+  assert.strictEqual(res.status, 'committed');
+  assert.strictEqual(res.deleted, true, res.deleteRefused || 'should delete even with node_modules present');
+  assert.ok(!fs.existsSync(dir));
+  const rec = await t.store.getRecord('alpha', res.id);
+  const man = JSON.parse(fs.readFileSync(path.join(t.root, 'alpha', rec.id + '.manifest.json'), 'utf8'));
+  assert.ok(!man.files.some(f => String(f.path).includes('node_modules')));
+  assert.ok(man.excludes && man.excludes.patterns.includes('node_modules'));
 });
 
 test('host re-scan fails closed when gitleaks is required but unavailable', { skip }, async () => {
