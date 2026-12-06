@@ -36,5 +36,8 @@
     "body-parser": "^1.20.9",
     "brace-expansion": "^2.1.7",
     "qs": "^6.16.2"
+  },
+  "bin": {
+    "overclaw-archive": "scripts/overclaw-archive"
   }
 }

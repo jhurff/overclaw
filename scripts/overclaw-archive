@@ -1,0 +1,208 @@
+#!/usr/bin/env node
+'use strict';
+/**
+ * overclaw-archive: push a folder to the OverClaw Brain Archive, list your
+ * archives, or restore one. See docs/archive.md.
+ *
+ *   overclaw-archive push <folder> [--delete-local] [--allow-secrets] [--dry-run]
+ *   overclaw-archive list
+ *   overclaw-archive restore <id> [dest] [--no-extract] [--force]
+ *
+ * Environment: OVERCLAW_URL, OVERCLAW_AGENT (the X-Agent-Name), and the
+ * existing agent key in OVERCLAW_TOKEN_FILE (preferred) or OVERCLAW_TOKEN.
+ */
+const fs = require('fs');
+const fsp = require('fs/promises');
+const os = require('os');
+const path = require('path');
+const C = require('../lib/archiveClient');
+
+const USAGE = `usage:
+  overclaw-archive push <folder> [options]
+      --delete-local      delete <folder> after the server confirms the sha256
+      --allow-secrets     upload even if the secret scan has findings (recorded in the index note)
+      --no-gitleaks       use the built-in scanner even if gitleaks is installed
+      --dry-run           scan, build and hash only; upload nothing
+      --keep-archive      keep the local .tar.zst after a successful push
+      --work-dir <dir>    where to build the .tar.zst (default: system temp dir)
+      --level <1-19>      zstd level (default 3)
+  overclaw-archive list
+  overclaw-archive restore <id> [dest] [--no-extract] [--force] [--no-verify-files]
+common: --url <base>  --agent <name>  (or OVERCLAW_URL / OVERCLAW_AGENT)
+key:    OVERCLAW_TOKEN_FILE=<path to the existing agent key> (or OVERCLAW_TOKEN)`;
+
+function parseArgs(argv) {
+  const flags = {}; const pos = [];
+  const withValue = new Set(['--url', '--agent', '--work-dir', '--level']);
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (withValue.has(a)) flags[a.slice(2)] = argv[++i];
+    else if (a.startsWith('--')) flags[a.slice(2)] = true;
+    else pos.push(a);
+  }
+  return { flags, pos };
+}
+
+const fmt = (n) => {
+  const v = Number(n) || 0;
+  if (v >= 1024 ** 3) return (v / 1024 ** 3).toFixed(2) + ' GB';
+  if (v >= 1024 ** 2) return (v / 1024 ** 2).toFixed(1) + ' MB';
+  if (v >= 1024) return (v / 1024).toFixed(1) + ' KB';
+  return v + ' B';
+};
+const log = (...a) => console.error(...a);
+
+function client(flags) {
+  return new C.ArchiveClient({
+    url: flags.url || process.env.OVERCLAW_URL,
+    agent: (flags.agent || process.env.OVERCLAW_AGENT || '').toLowerCase(),
+    token: C.readToken(),
+  });
+}
+
+function stateFileFor(workDir, folder) {
+  const key = require('crypto').createHash('sha256').update(path.resolve(folder)).digest('hex').slice(0, 16);
+  return path.join(workDir, `overclaw-archive-${key}.state.json`);
+}
+
+async function push(folder, flags) {
+  if (!folder) throw new Error('push needs a folder');
+  const abs = path.resolve(folder);
+  const st = await fsp.stat(abs).catch(() => null);
+  if (!st || !st.isDirectory()) throw new Error(`not a folder: ${abs}`);
+  for (const tool of ['tar', 'zstd']) if (!C.haveCommand(tool)) throw new Error(`${tool} is required (install it, e.g. brew install ${tool})`);
+  const workDir = path.resolve(flags['work-dir'] || os.tmpdir());
+  if ((workDir + path.sep).startsWith(abs + path.sep)) throw new Error('--work-dir must be outside the folder being archived');
+
+  // 1. Secret scan (names always; contents via gitleaks or built-in patterns).
+  log(`Scanning ${abs} for secrets...`);
+  const scan = await C.secretScan(abs, { useGitleaks: !flags['no-gitleaks'] });
+  let scanStatus = 'passed';
+  if (scan.findings.length) {
+    log(`Secret scan (${scan.tool}) found ${scan.findings.length} possible secret(s). Values are not shown:`);
+    for (const f of scan.findings.slice(0, 200)) log(`  ${f.rule}  ${f.file}${f.line ? ':' + f.line : ''}`);
+    if (scan.findings.length > 200) log(`  ...and ${scan.findings.length - 200} more`);
+    if (!flags['allow-secrets']) {
+      log('Blocked. Remove or move those files, or re-run with --allow-secrets to upload anyway.');
+      process.exitCode = 3; return;
+    }
+    scanStatus = 'overridden';
+    log('Continuing because --allow-secrets was passed. The index note records the override.');
+  } else log(`Secret scan (${scan.tool}): no findings.`);
+
+  // 2. Manifest + tar.zst (reused when a previous push of this folder was interrupted).
+  await fsp.mkdir(workDir, { recursive: true });
+  const stateFile = stateFileFor(workDir, abs);
+  let state = null;
+  try { state = JSON.parse(await fsp.readFile(stateFile, 'utf8')); } catch {}
+  if (state && state.folder === abs && fs.existsSync(state.archive) && fs.existsSync(state.manifestFile)) {
+    const sz = (await fsp.stat(state.archive)).size;
+    if (sz === state.size && (await C.hashFile(state.archive)) === state.sha256) log(`Resuming with ${state.archive}`);
+    else state = null;
+  } else state = null;
+  if (!state) {
+    log('Building manifest (hashing every file)...');
+    const manifest = await C.buildManifest(abs);
+    const base = path.join(workDir, `${path.basename(abs).replace(/[^A-Za-z0-9._-]+/g, '-')}-${Date.now()}`);
+    const archive = base + '.tar.zst';
+    const manifestFile = base + '.manifest.json';
+    await fsp.writeFile(manifestFile, JSON.stringify(manifest), { mode: 0o600 });
+    log(`Building ${archive} ...`);
+    const built = await C.buildTarZst(abs, manifest, archive, { level: Number(flags.level) || 3 });
+    state = { folder: abs, archive, manifestFile, size: built.size, sha256: built.sha256, uploadId: null };
+    await fsp.writeFile(stateFile, JSON.stringify(state, null, 2), { mode: 0o600 });
+  }
+  log(`Archive: ${fmt(state.size)}, sha256 ${state.sha256}`);
+  if (flags['dry-run']) { log('Dry run: nothing uploaded.'); return; }
+
+  // 3. Upload (init is idempotent for the same sha256 + size, so it resumes).
+  const cl = client(flags);
+  const manifestBuf = await fsp.readFile(state.manifestFile);
+  const m = JSON.parse(manifestBuf.toString('utf8'));
+  let up = await cl.init({
+    name: path.basename(abs), size: state.size, sha256: state.sha256,
+    sourceHost: m.sourceHost, sourcePath: m.sourcePath,
+    secretScan: { status: scanStatus, tool: scan.tool, findings: scan.findings.length },
+  });
+  state.uploadId = up.uploadId;
+  await fsp.writeFile(stateFile, JSON.stringify(state, null, 2), { mode: 0o600 });
+  if (up.received.length) log(`Resuming upload ${up.uploadId}: ${up.received.length}/${up.totalChunks} chunks already on the server`);
+  if (!up.hasManifest) await cl.putManifest(up.uploadId, manifestBuf);
+  let lastPct = -1;
+  await C.uploadChunks(cl, state.archive, up, {
+    onProgress: (n, total) => { const pct = Math.floor((n / total) * 100); if (pct !== lastPct && (pct % 5 === 0 || n === total)) { lastPct = pct; log(`  uploaded ${n}/${total} chunks (${pct}%)`); } },
+  });
+
+  // 4. Commit: the server re-hashes the whole file before accepting it.
+  const res = await cl.commit(up.uploadId);
+  const rec = res.archive;
+  if (!rec || rec.sha256 !== state.sha256 || rec.size !== state.size || rec.verified !== true) {
+    throw new Error('server did not confirm the archive sha256; local folder kept');
+  }
+  log(`Committed ${rec.id} (server sha256 matches).`);
+  if (rec.notePath) log(`Brain index note: ${rec.notePath}`);
+  console.log(JSON.stringify({ id: rec.id, size: rec.size, sha256: rec.sha256, notePath: rec.notePath || null }));
+
+  // 5. Clean up. Delete the source folder only on an explicit flag AND a second server confirmation.
+  await fsp.rm(stateFile, { force: true });
+  if (!flags['keep-archive']) { await fsp.rm(state.archive, { force: true }); await fsp.rm(state.manifestFile, { force: true }); }
+  if (flags['delete-local']) {
+    const again = (await cl.get(rec.id)).archive;
+    if (again && again.sha256 === state.sha256 && again.size === state.size) {
+      await fsp.rm(abs, { recursive: true, force: true });
+      log(`Deleted local folder ${abs}`);
+    } else {
+      log('Server record did not match on re-check; local folder kept.');
+      process.exitCode = 4;
+    }
+  }
+}
+
+async function list(flags) {
+  const r = await client(flags).list();
+  const u = r.usage;
+  console.log(`agent ${u.agent}: ${fmt(u.usedBytes)} used of ${fmt(u.quotaBytes)} quota (${fmt(u.pendingBytes)} in open uploads), host free ${fmt(u.freeDiskBytes)} (floor ${fmt(u.minFreeBytes)})`);
+  if (!r.archives.length) { console.log('no archives'); return; }
+  for (const a of r.archives) console.log(`${a.id}  ${fmt(a.size).padStart(10)}  ${a.createdAt}  ${a.sourceHost || '?'}:${a.sourcePath || '?'}`);
+}
+
+async function restore(id, dest, flags) {
+  if (!id) throw new Error('restore needs an archive id');
+  const cl = client(flags);
+  const rec = (await cl.get(id)).archive;
+  const destDir = path.resolve(dest || '.');
+  await fsp.mkdir(destDir, { recursive: true });
+  const file = path.join(destDir, `${rec.id}.tar.zst`);
+  const part = file + '.part';
+  log(`Downloading ${rec.id} (${fmt(rec.size)})...`);
+  try { await C.downloadVerified(cl, rec.id, part, rec.sha256); }
+  catch (err) { await fsp.rm(part, { force: true }); throw err; }
+  await fsp.rename(part, file);
+  log(`Downloaded and verified sha256 ${rec.sha256}`);
+  if (flags['no-extract']) { console.log(file); return; }
+  for (const tool of ['tar', 'zstd']) if (!C.haveCommand(tool)) throw new Error(`${tool} is required to extract; the verified file is at ${file}`);
+  const manifest = await cl.manifest(rec.id);
+  const target = path.join(destDir, manifest.root || rec.name);
+  if (fs.existsSync(target) && !flags.force) throw new Error(`${target} already exists; pass --force or pick another dest. Verified file kept at ${file}`);
+  await C.extractTarZst(file, destDir);
+  await fsp.rm(path.join(destDir, 'manifest.json'), { force: true });
+  if (!flags['no-verify-files']) {
+    const v = await C.verifyAgainstManifest(target, manifest);
+    if (v.bad.length) { log(`${v.bad.length} restored file(s) do not match the manifest, e.g. ${v.bad.slice(0, 5).join(', ')}`); process.exitCode = 5; return; }
+    log(`Verified ${v.checked} files against the manifest.`);
+  }
+  await fsp.rm(file, { force: true });
+  console.log(target);
+}
+
+async function main() {
+  const [cmd, ...rest] = process.argv.slice(2);
+  const { flags, pos } = parseArgs(rest);
+  if (!cmd || cmd === 'help' || flags.help) { console.log(USAGE); return; }
+  if (cmd === 'push') return push(pos[0], flags);
+  if (cmd === 'list') return list(flags);
+  if (cmd === 'restore') return restore(pos[0], pos[1], flags);
+  console.error(USAGE); process.exitCode = 2;
+}
+
+main().catch((err) => { console.error('overclaw-archive: ' + err.message); process.exitCode = process.exitCode || 1; });

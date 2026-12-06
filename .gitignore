@@ -22,3 +22,4 @@ build/
 *.sqlite
 *.db
 runlogs-*.json
+config/archive.json

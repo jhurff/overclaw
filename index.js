@@ -21,6 +21,7 @@ const registerLineageRoutes = require('./lib/lineageRoutes');
 const { SecurityStore, loadCatalog } = require('./lib/security');
 const registerSecurityRoutes = require('./lib/securityRoutes');
 const releases = require('./lib/releases');
+const archive = require('./lib/archive');
 const agentWebhooks = new AgentWebhooks();
 
 const app = express();
@@ -2765,6 +2766,16 @@ try {
 }
 releases.registerReleasesRoutes(app, { tracker: releaseTracker });
 
+// Brain Archive: per-agent archive storage under /api/brain/archive (Brain auth).
+// Off unless config/archive.json (or OVERCLAW_ARCHIVE_CONFIG) exists. See docs/archive.md.
+let archiveStore = null;
+try {
+  archiveStore = archive.createArchiveStoreFromConfig({ brainStore });
+  if (archiveStore) console.log('Brain Archive enabled');
+} catch (err) {
+  console.warn('Brain Archive disabled: ' + err.message);
+}
+
 // Simple /status route
 app.get('/status', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
@@ -2876,6 +2887,8 @@ function requireBrain(req, res) {
   if (!brainStore) { res.status(503).json({ error: 'BrainStore unavailable' }); return false; }
   return true;
 }
+
+archive.registerArchiveRoutes(app, { store: archiveStore, auth: brainAuth, express });
 
 // GET /api/brain/doc?path=
 app.get('/api/brain/doc', brainAuth, (req, res) => {
