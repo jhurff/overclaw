@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const https = require('https');
 const AgentWebhooks = require('../lib/agentWebhooks');
-const { isBlockedIp, parseWebhookUrl } = AgentWebhooks;
+const { isBlockedIp, parseWebhookUrl, canFireAgentWebhook, webhookHttpsAgent } = AgentWebhooks;
 
 const PUBLIC_IP = '8.8.8.8';
 
@@ -143,6 +143,23 @@ test('isBlockedIp covers private, metadata, CGNAT, ULA, and mapped forms', () =>
   assert.equal(isBlockedIp('1.1.1.1'), false);
   assert.equal(isBlockedIp('2001:4860:4860::8888'), false);
   assert.equal(isBlockedIp('::ffff:8.8.8.8'), false);
+  // 6to4 embeddings of a private or loopback v4 are blocked; a public 6to4 is not.
+  assert.equal(isBlockedIp('2002:7f00:1::'), true);
+  assert.equal(isBlockedIp('2002:a00:1::'), true);
+  assert.equal(isBlockedIp('2002:c0a8:1::'), true);
+  assert.equal(isBlockedIp('2002:a9fe:a9fe::'), true);
+  assert.equal(isBlockedIp('2002:808:808::'), false);
+  // Teredo 2001::/32 is blocked; 2001:db8::/32 (documentation) is not.
+  assert.equal(isBlockedIp('2001::'), true);
+  assert.equal(isBlockedIp('2001:0:4136:e378:8000:63bf:3fff:fdd2'), true);
+  assert.equal(isBlockedIp('2001:db8::1'), false);
+  // Multicast and multicast embeddings
+  assert.equal(isBlockedIp('224.0.0.1'), true);
+  assert.equal(isBlockedIp('239.255.255.255'), true);
+  assert.equal(isBlockedIp('ff02::1'), true);
+  assert.equal(isBlockedIp('ff00::1'), true);
+  assert.equal(isBlockedIp('::ffff:224.0.0.1'), true);
+  assert.equal(isBlockedIp('2002:e000:1::'), true);
 });
 
 test('set rejects userinfo, private literals, and IPv6-mapped literals', () => {
@@ -334,6 +351,46 @@ test('allowlist permits a tailnet host but still blocks loopback and metadata', 
   meta.w.set('alpha', { url: 'https://tailnet-host.example/h', secret: 's' });
   const blockedMeta = await meta.w.notify('alpha', {}, async () => ({ ok: true, status: 200 }));
   assert.equal(blockedMeta.error, 'blocked');
+});
+
+test('set rejects a custom Host header', () => {
+  const { w } = hooks();
+  assert.throws(() => w.set('alpha', { url: 'https://hooks.example/x', secret: 's', header: 'Host' }), /not allowed/);
+  assert.throws(() => w.set('alpha', { url: 'https://hooks.example/x', secret: 's', header: 'host' }), /not allowed/);
+  assert.throws(() => w.set('alpha', { url: 'https://hooks.example/x', secret: 's', header: 'Host: hooks.example' }), /not allowed/);
+  w.set('alpha', { url: 'https://hooks.example/x', secret: 's', header: 'Authorization' });
+  assert.equal(w.get('alpha').header, 'Authorization');
+});
+
+test('webhook HTTPS agent ignores environment proxies', () => {
+  assert.ok(webhookHttpsAgent);
+  assert.deepEqual(webhookHttpsAgent.options.proxyEnv, {});
+});
+
+test('canFireAgentWebhook is true only for a session or bearer key', () => {
+  assert.equal(canFireAgentWebhook(null), false);
+  assert.equal(canFireAgentWebhook({}), false);
+  assert.equal(canFireAgentWebhook({ authVia: 'legacy' }), false);
+  assert.equal(canFireAgentWebhook({ authVia: 'bearer' }), true);
+  assert.equal(canFireAgentWebhook({ authVia: 'session' }), true);
+});
+
+test('allowlist cannot bypass 6to4 private embeddings, Teredo, or multicast', async () => {
+  for (const [addr, family] of [
+    ['2002:7f00:1::', 6],
+    ['2002:a00:1::', 6],
+    ['2001::1', 6],
+    ['ff02::1', 6],
+    ['224.0.0.1', 4],
+  ]) {
+    const { w } = hooks({
+      allowlist: ['tailnet-host.example'],
+      lookup: lookupTo(addr, family),
+    });
+    w.set('alpha', { url: 'https://tailnet-host.example/h', secret: 's' });
+    const r = await w.notify('alpha', {}, async () => ({ ok: true, status: 200 }));
+    assert.equal(r.error, 'blocked', addr);
+  }
 });
 
 test('parseWebhookUrl rejects http and userinfo and keeps a normal https URL', () => {
