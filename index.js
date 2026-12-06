@@ -1541,12 +1541,17 @@ app.post('/api/vault/task', async (req, res) => {
     const newAgent = String(updates.assigned_to || '').trim().toLowerCase();
     const opKey = (instanceConfig.readInstanceConfig().operatorFilterKey || 'operator').toLowerCase();
     if (newAgent && newAgent !== prevAgent) {
-      const pings = await agentWebhooks.notifyAssignment(newAgent, {
-        taskId: taskBase, title: String(updates.title || taskBase).slice(0, 120),
-        fromSection: 'edit', taskPath: relPath, assignedAt: new Date().toISOString(),
-      }, undefined, { skipOwner: newAgent === opKey });
-      ping = pings.ping;
-      cosPing = pings.cosPing;
+      if (AgentWebhooks.canFireAgentWebhook(req)) {
+        const pings = await agentWebhooks.notifyAssignment(newAgent, {
+          taskId: taskBase, title: String(updates.title || taskBase).slice(0, 120),
+          fromSection: 'edit', taskPath: relPath, assignedAt: new Date().toISOString(),
+        }, undefined, { skipOwner: newAgent === opKey });
+        ping = pings.ping;
+        cosPing = pings.cosPing;
+      } else {
+        ping = { sent: false, skipped: 'auth required' };
+        cosPing = { sent: false, skipped: 'auth required' };
+      }
     }
     res.json({ ok: true, synced: synced.ok, syncWarning: synced.ok ? null : synced.stderr, ping, cosPing });
   } catch (err) {
@@ -1959,13 +1964,20 @@ app.post('/api/vault/task-board/assign', async (req, res) => {
     // Tier 0 — instant ping to the agent's webhook routine (Grok Bot), non-fatal.
     // Also notify the Chief of Staff (Gunny) unless the new owner already is Gunny.
     const opKey = (instanceConfig.readInstanceConfig().operatorFilterKey || 'operator').toLowerCase();
-    const pings = await agentWebhooks.notifyAssignment(agentKey, {
-      taskId, title: taskTitle, fromSection,
-      taskPath: '03 - Agents/Coordination/Tasks/' + taskId + '.md',
-      assignedAt: new Date().toISOString(),
-    }, undefined, { skipOwner: agentKey.toLowerCase() === opKey });
-    const ping = pings.ping;
-    const cosPing = pings.cosPing;
+    let ping;
+    let cosPing;
+    if (AgentWebhooks.canFireAgentWebhook(req)) {
+      const pings = await agentWebhooks.notifyAssignment(agentKey, {
+        taskId, title: taskTitle, fromSection,
+        taskPath: '03 - Agents/Coordination/Tasks/' + taskId + '.md',
+        assignedAt: new Date().toISOString(),
+      }, undefined, { skipOwner: agentKey.toLowerCase() === opKey });
+      ping = pings.ping;
+      cosPing = pings.cosPing;
+    } else {
+      ping = { sent: false, skipped: 'auth required' };
+      cosPing = { sent: false, skipped: 'auth required' };
+    }
     res.json({ ok: true, synced: true, via: written.via, taskId, agentKey, fromSection, notified, wake, ping, cosPing, assignedAt: new Date().toISOString() });
   } catch (err) {
     console.error('Assign failed for ' + taskId + ': ' + err.message);
