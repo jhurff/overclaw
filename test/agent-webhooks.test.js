@@ -369,6 +369,8 @@ test('set rejects a custom Host header and other hop-by-hop or length headers', 
   const forbidden = [
     'Host', 'host', 'Host: hooks.example',
     'Connection', 'connection', 'CONNECTION',
+    'Keep-Alive', 'keep-alive', 'KEEP-ALIVE',
+    'Proxy-Connection', 'proxy-connection',
     'Transfer-Encoding', 'transfer-encoding',
     'Content-Length', 'content-length',
     'TE', 'te',
@@ -384,6 +386,35 @@ test('set rejects a custom Host header and other hop-by-hop or length headers', 
   assert.equal(w.get('alpha').header, 'Authorization');
   w.set('alpha', { url: 'https://hooks.example/x', secret: 's', header: 'X-Webhook-Key' });
   assert.equal(w.get('alpha').header, 'X-Webhook-Key');
+});
+
+test('notify refuses a stored forbidden header and does not send it', async () => {
+  const { w, f } = hooks();
+  for (const header of ['Host', 'Connection', 'Keep-Alive', 'Proxy-Connection', 'Transfer-Encoding', 'Content-Length']) {
+    fs.writeFileSync(f, JSON.stringify({
+      agents: { alpha: { url: 'https://hooks.example/x', secret: 's3cret', header } },
+    }));
+    let called = false;
+    const r = await w.notify('alpha', { taskId: 'T' }, async () => {
+      called = true;
+      return { ok: true, status: 200 };
+    });
+    assert.equal(r.sent, false, header);
+    assert.equal(r.error, 'invalid header', header);
+    assert.equal(called, false, header);
+    assert.equal(JSON.stringify(w.list()).includes('s3cret'), false, header);
+  }
+  // A stored allowed header still sends.
+  fs.writeFileSync(f, JSON.stringify({
+    agents: { alpha: { url: 'https://hooks.example/x', secret: 's3cret', header: 'Authorization' } },
+  }));
+  let seen;
+  const ok = await w.notify('alpha', { taskId: 'T' }, async (url, opts) => {
+    seen = opts;
+    return { ok: true, status: 200 };
+  });
+  assert.equal(ok.sent, true);
+  assert.equal(seen.headers.Authorization, 'Bearer s3cret');
 });
 
 test('webhook HTTPS agent ignores environment proxies', () => {
