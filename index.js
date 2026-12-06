@@ -2787,6 +2787,12 @@ try {
 } catch (err) {
   console.warn('Brain Archive disabled: ' + err.message);
 }
+// Remote ingest poller (object store, outbound only). Off unless archive.json has remote.enabled: true.
+try {
+  require('./lib/archiveRemoteHost').startFromConfig({ store: archiveStore });
+} catch (err) {
+  console.warn('Brain Archive remote ingest disabled: ' + err.message);
+}
 
 // Simple /status route
 app.get('/status', (req, res) => {
