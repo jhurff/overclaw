@@ -2,159 +2,378 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const crypto = require('crypto');
+const { spawn, spawnSync } = require('child_process');
+function run(args, envx) {
+  return new Promise((resolve) => {
+    const p = spawn(process.execPath, args, { env: { ...process.env, ...envx } });
+    let stdout = ''; let stderr = '';
+    p.stdout.on('data', d => { stdout += d; }); p.stderr.on('data', d => { stderr += d; });
+    p.on('close', (status) => resolve({ status, stdout, stderr }));
+  });
+}
 const C = require('../lib/archiveClient');
-const { makeStore, appWith } = require('./helpers/archive-fixtures');
+const S = require('../lib/archiveScan');
+const { makeStore, appWith, sha, fakeBrain, FAKE_GH, FAKE_AWS, FAKE_KEY_BLOCK, folderWith } = require('./helpers/archive-fixtures');
 
-const FAKE_GH = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';
-const FAKE_AWS = 'AKIA' + 'ABCDEFGHIJKLMNOP';
+const haveTools = C.haveGnuTar() && C.haveCommand('zstd');
+const skip = !haveTools && 'GNU tar / zstd not installed';
+const KEY = 'test-agent-key';
+const silent = () => {};
 
-function folderWith(files) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-archive-src-'));
-  const root = path.join(dir, 'proj');
-  for (const [rel, body] of Object.entries(files)) {
-    const p = path.join(root, rel);
-    fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.writeFileSync(p, body);
-  }
-  return root;
+async function env({ quota = 200 * 1024 * 1024, brain = null, free } = {}) {
+  const { store, root, state } = makeStore({ quota, brain });
+  if (free) state.free = free;
+  const srv = await appWith(store, (req) => (req.headers.authorization === 'Bearer ' + KEY ? { type: 'agent', name: req.headers['x-agent-name'] } : null));
+  const url = `http://127.0.0.1:${srv.address().port}`;
+  const client = new C.ArchiveClient({ url, agent: 'alpha', token: KEY });
+  return { store, root, state, srv, url, client, close: () => srv.close() };
 }
 
-test('secret scan: file names', () => {
-  const rules = (p) => C.scanName(p).map(f => f.rule);
-  assert.deepEqual(rules('app/.env'), ['name:dotenv']);
-  assert.deepEqual(rules('app/.env.example'), []);
-  assert.deepEqual(rules('home/.ssh/id_ed25519'), ['name:private-key-file', 'name:ssh-dir']);
-  assert.deepEqual(rules('home/.ssh/id_ed25519.pub'), []);
-  assert.ok(rules('k/server.pem').includes('name:key-material'));
-  assert.ok(rules('gcp/my-service-account.json').includes('name:service-account-json'));
-  assert.ok(rules('x/.npmrc').includes('name:netrc-npmrc-pgpass'));
-  assert.ok(rules('x/.ocb-token').includes('name:token-file'));
-  assert.deepEqual(rules('src/index.js'), []);
-});
+function listTree(dir, rel = '') {
+  const out = {};
+  for (const n of fs.readdirSync(path.join(dir, rel)).sort()) {
+    const r = rel ? rel + '/' + n : n; const p = path.join(dir, r); const st = fs.lstatSync(p);
+    if (st.isSymbolicLink()) out[r] = 'link:' + fs.readlinkSync(p);
+    else if (st.isDirectory()) { out[r] = 'dir'; Object.assign(out, listTree(dir, r)); }
+    else out[r] = sha(fs.readFileSync(p));
+  }
+  return out;
+}
 
-test('secret scan: content patterns report rule and line, never the value', () => {
-  const f = C.scanText('a.txt', `hello\nconst t = "${FAKE_GH}";\nkey ${FAKE_AWS}\n-----BEGIN OPENSSH PRIVATE KEY-----\nok`);
-  assert.deepEqual(f.map(x => [x.rule, x.line]), [['github-token', 2], ['aws-access-key-id', 3], ['private-key-block', 4]]);
-  assert.ok(!JSON.stringify(f).includes(FAKE_GH));
-  assert.deepEqual(C.scanText('b.md', 'password: see the vault\nAPI docs mention api_key fields'), []);
-  assert.deepEqual(C.scanText('c.ini', 'aws_secret_access_key = "' + 'fakeFAKEfake' + '0000000000000000"').map(x => x.rule), ['generic-secret-assignment']);
-});
+const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 
-test('secret scan: builtin walk skips binaries and finds names + contents', async () => {
-  const root = folderWith({ 'src/a.js': `x = "${FAKE_GH}"`, '.env': 'A=1', 'img.bin': Buffer.from([0, 1, 2, 3]), 'ok.txt': 'fine' });
-  const r = await C.builtinScan(root);
-  assert.deepEqual(r.findings.map(f => f.rule + ' ' + f.file).sort(), ['github-token src/a.js', 'name:dotenv .env']);
-});
+// ── basics ────────────────────────────────────────────────────────────────
 
-test('manifest: relative paths, sizes and per-file sha256; symlinks recorded, not followed', async () => {
-  const root = folderWith({ 'a/b.txt': 'hello', 'c.txt': 'x' });
-  fs.symlinkSync('/etc/hostname', path.join(root, 'link'));
-  const m = await C.buildManifest(root, { sourceHost: 'h' });
-  assert.equal(m.root, 'proj');
-  const byPath = Object.fromEntries(m.files.map(f => [f.path, f]));
-  assert.equal(byPath['a/b.txt'].sha256, crypto.createHash('sha256').update('hello').digest('hex'));
-  assert.equal(byPath['a/b.txt'].size, 5);
-  assert.equal(byPath.link.type, 'symlink');
-});
-
-test('readToken: file first, never empty', () => {
-  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'oc-tok-')), 'k');
-  fs.writeFileSync(f, 'abc\n');
+test('client keeps the key out of enumerable fields; readToken prefers the file', () => {
+  const c = new C.ArchiveClient({ url: 'http://x', agent: 'alpha', token: 'sekret-value' });
+  assert.ok(!JSON.stringify(c).includes('sekret-value'));
+  const f = path.join(tmp('oc-tok-'), 'k'); fs.writeFileSync(f, 'abc\n');
   assert.equal(C.readToken({ OVERCLAW_TOKEN_FILE: f, OVERCLAW_TOKEN: 'zzz' }), 'abc');
-  assert.equal(C.readToken({ OVERCLAW_TOKEN: 'zzz' }), 'zzz');
   assert.throws(() => C.readToken({}), /No agent key/);
 });
 
-test('client keeps the key out of enumerable fields', () => {
-  const c = new C.ArchiveClient({ url: 'http://x', agent: 'alpha', token: 'sekret-value' });
-  assert.ok(!JSON.stringify(c).includes('sekret-value'));
+// ── roots ─────────────────────────────────────────────────────────────────
+
+test('root: symlink roots, /, $HOME and folders that contain $HOME are refused', async () => {
+  const real = folderWith({ 'a.txt': 'x' });
+  const link = path.join(path.dirname(real), 'link-to-proj');
+  fs.symlinkSync(real, link);
+  await assert.rejects(C.resolveRootFolder(link), /symlink/);
+  await assert.rejects(C.resolveRootFolder('/'), /filesystem root/);
+  const home = folderWith({ 'x': 'y' }, 'fakehome');
+  await assert.rejects(C.resolveRootFolder(home, { home }), /home directory/);
+  await assert.rejects(C.resolveRootFolder(path.dirname(home), { home }), /home directory|contains it/);
+  const sub = path.join(home, 'work'); fs.mkdirSync(sub);
+  assert.equal((await C.resolveRootFolder(sub, { home })).name, 'work');
+  await assert.rejects(C.resolveRootFolder(path.join(real, 'a.txt')), /not a folder/);
 });
 
-const haveTools = C.haveCommand('zstd') && C.haveCommand('tar');
-
-test('end to end: CLI push, list, restore with a synthetic folder against a local server', { skip: !haveTools && 'tar/zstd not installed' }, async () => {
-  const { store, root } = makeStore({ quota: 50 * 1024 * 1024 });
-  const srv = await appWith(store, (req) => (req.headers.authorization === 'Bearer test-agent-key' ? { type: 'agent', name: req.headers['x-agent-name'] } : null));
-  const url = `http://127.0.0.1:${srv.address().port}`;
-  const keyFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'oc-key-')), 'key');
-  fs.writeFileSync(keyFile, 'test-agent-key');
-  const src = folderWith({ 'notes/a.md': '# hi\n', 'data/big.bin': crypto.randomBytes(300 * 1024), 'readme.txt': 'synthetic' });
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-work-'));
-  const cli = path.join(__dirname, '..', 'scripts', 'overclaw-archive');
-  const env = { ...process.env, OVERCLAW_URL: url, OVERCLAW_AGENT: 'alpha', OVERCLAW_TOKEN_FILE: keyFile, OVERCLAW_TOKEN: '' };
-  const run = (args) => new Promise((resolve) => {
-    const p = require('child_process').spawn(process.execPath, [cli, ...args], { env });
-    let out = ''; let err = '';
-    p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { err += d; });
-    p.on('close', code => resolve({ code, out, err }));
-  });
+test('push refuses a symlink root before touching the server (it would tar only the link)', { skip }, async () => {
+  const e = await env();
   try {
-    // A planted secret blocks the push by default (exit 3) and the value is never printed.
-    fs.writeFileSync(path.join(src, 'notes', 'oops.txt'), `token ${FAKE_GH}\n`);
-    let r = await run(['push', src, '--work-dir', work, '--no-gitleaks']);
-    assert.equal(r.code, 3, r.err);
-    assert.match(r.err, /github-token\s+notes\/oops\.txt:1/);
-    assert.ok(!(r.out + r.err).includes(FAKE_GH));
-    assert.ok(!(r.out + r.err).includes('test-agent-key'));
-    fs.unlinkSync(path.join(src, 'notes', 'oops.txt'));
-
-    r = await run(['push', src, '--work-dir', work, '--no-gitleaks', '--delete-local']);
-    assert.equal(r.code, 0, r.err);
-    const pushed = JSON.parse(r.out.trim().split('\n').pop());
-    assert.equal(fs.existsSync(src), false, 'deleted only after server sha confirm');
-    assert.ok(fs.existsSync(path.join(root, 'alpha', pushed.id + '.tar.zst')));
-    assert.ok(!(r.out + r.err).includes('test-agent-key'));
-
-    r = await run(['list']);
-    assert.equal(r.code, 0, r.err);
-    assert.ok(r.out.includes(pushed.id));
-
-    const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-restore-'));
-    r = await run(['restore', pushed.id, dest]);
-    assert.equal(r.code, 0, r.err);
-    assert.match(r.err, /Verified 3 files against the manifest/);
-    assert.equal(fs.readFileSync(path.join(dest, 'proj', 'readme.txt'), 'utf8'), 'synthetic');
-
-    // A corrupted stored archive fails the restore and leaves no file behind.
-    const stored = path.join(root, 'alpha', pushed.id + '.tar.zst');
-    const b = fs.readFileSync(stored); b[b.length - 5] ^= 0xff; fs.writeFileSync(stored, b);
-    const dest2 = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-restore-'));
-    r = await run(['restore', pushed.id, dest2, '--no-extract']);
-    assert.notEqual(r.code, 0);
-    assert.deepEqual(fs.readdirSync(dest2), []);
-  } finally { srv.close(); }
+    const real = folderWith({ 'a.txt': 'x' });
+    const link = path.join(path.dirname(real), 'ln'); fs.symlinkSync(real, link);
+    await assert.rejects(C.pushFolder({ folder: link, client: e.client, log: silent }), /symlink/);
+    assert.equal((await e.store.listRecords('alpha')).length, 0);
+    assert.equal((await e.store.listUploads('alpha')).length, 0);
+  } finally { e.close(); }
 });
 
-test('end to end: --delete-local is ignored when the server refuses the commit', { skip: !haveTools && 'tar/zstd not installed' }, async () => {
-  const { store, state } = makeStore({ quota: 50 * 1024 * 1024 });
-  const srv = await appWith(store, (req) => ({ type: 'agent', name: req.headers['x-agent-name'] }));
-  const keyFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'oc-key-')), 'key');
-  fs.writeFileSync(keyFile, 'k');
-  const src = folderWith({ 'a.txt': 'x'.repeat(1000) });
-  state.free = 10 * 1024 ** 3; // under the floor
-  const r = await new Promise((resolve) => {
-    const p = require('child_process').spawn(process.execPath, [path.join(__dirname, '..', 'scripts', 'overclaw-archive'), 'push', src, '--no-gitleaks', '--delete-local', '--work-dir', fs.mkdtempSync(path.join(os.tmpdir(), 'oc-w-'))], {
-      env: { ...process.env, OVERCLAW_URL: `http://127.0.0.1:${srv.address().port}`, OVERCLAW_AGENT: 'alpha', OVERCLAW_TOKEN_FILE: keyFile },
+// ── streaming round trip ──────────────────────────────────────────────────
+
+test('push streams a folder and restore gives it back exactly (dirs, empty files, symlinks, hard links, odd names)', { skip }, async () => {
+  const brain = fakeBrain();
+  const e = await env({ brain });
+  try {
+    const src = folderWith({ 'notes/a.md': '# hi\n', 'data/big.txt': crypto.randomBytes(200 * 1024).toString('base64').replace(/(.{76})/g, '$1\n'), 'readme.txt': 'synthetic', 'empty.txt': '', 'sp ace/ünï `tick`.txt': 'odd' });
+    fs.mkdirSync(path.join(src, 'emptydir'));
+    fs.symlinkSync('readme.txt', path.join(src, 'ln'));
+    fs.linkSync(path.join(src, 'readme.txt'), path.join(src, 'hardlinked.txt'));
+    const before = listTree(src);
+    const res = await C.pushFolder({ folder: src, client: e.client, log: silent, opts: { noGitleaks: true } });
+    assert.equal(res.status, 'committed');
+    assert.equal(res.deleted, false);
+    const rec = (await e.client.get(res.id)).archive;
+    assert.equal(rec.sha256, res.sha256);
+    assert.equal(rec.secretScan.status, 'passed');
+
+    const note = brain.docs.get(rec.notePath).c;
+    assert.ok(note.includes('secret_scan: "unverified-client-claim"'));
+    assert.ok(note.includes('secret_scan_claim: "passed"'));
+    assert.ok(!note.includes('`tick`'), 'backticks in file names are neutralised in the note');
+    assert.ok(note.includes("'tick'"));
+
+    const dest = tmp('oc-restore-');
+    fs.writeFileSync(path.join(dest, 'manifest.json'), 'precious');
+    const r = await C.restoreArchive({ client: e.client, id: res.id, dest, log: silent });
+    assert.equal(r.target, path.join(dest, 'proj'));
+    assert.deepEqual(listTree(r.target), before);
+    assert.equal(fs.readFileSync(path.join(dest, 'manifest.json'), 'utf8'), 'precious', 'an existing manifest.json in dest is untouched');
+    assert.deepEqual(fs.readdirSync(dest).sort(), ['manifest.json', 'proj'], 'no temp folders left behind');
+    await assert.rejects(C.restoreArchive({ client: e.client, id: res.id, dest, log: silent }), /already exists/);
+    const forced = await C.restoreArchive({ client: e.client, id: res.id, dest, force: true, log: silent });
+    assert.equal(forced.target, r.target);
+    assert.equal(fs.readdirSync(dest).filter(n => n.startsWith('proj.old-')).length, 1, '--force moves the old folder aside');
+  } finally { e.close(); }
+});
+
+test('streaming with a small disk: a 14 MB folder pushes under a 2 MB file-size limit (no local staging)', { skip }, async () => {
+  const e = await env();
+  try {
+    const src = folderWith({ 'a.bin': crypto.randomBytes(5 * 1024 * 1024), 'b.bin': crypto.randomBytes(5 * 1024 * 1024), 'c.bin': crypto.randomBytes(4 * 1024 * 1024) });
+    const keyFile = path.join(tmp('oc-key-'), 'key'); fs.writeFileSync(keyFile, KEY);
+    const work = tmp('oc-work-');
+    const cli = path.join(__dirname, '..', 'scripts', 'overclaw-archive');
+    const out = await new Promise((resolve) => {
+      // ulimit -f caps the size of any file this process (and tar/zstd) can create; a staged archive would die with SIGXFSZ.
+      const p = spawn('bash', ['-c', 'ulimit -f 2048; exec "$0" "$@"', process.execPath, cli, 'push', src, '--no-gitleaks', '--work-dir', work, '--allow-secrets', 'x', '--allow-reason', 'unused'], {
+        env: { ...process.env, OVERCLAW_URL: e.url, OVERCLAW_AGENT: 'alpha', OVERCLAW_TOKEN_FILE: keyFile, TMPDIR: work },
+      });
+      let stdout = ''; let stderr = '';
+      p.stdout.on('data', d => { stdout += d; }); p.stderr.on('data', d => { stderr += d; });
+      p.on('close', (code, sig) => resolve({ code, sig, stdout, stderr }));
     });
-    let stderr = '';
-    p.stderr.on('data', d => { stderr += d; });
-    p.on('close', status => resolve({ status, stderr }));
-  });
-  srv.close();
-  assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /507/);
-  assert.ok(fs.existsSync(path.join(src, 'a.txt')), 'local folder kept');
+    // binary random data is an unscanned:binary finding, so the first run is blocked; take the digest it printed and retry
+    const digest = /Digest ([a-f0-9]{16})/.exec(out.stderr);
+    assert.equal(out.code, 3, out.stderr);
+    assert.ok(digest);
+    const out2 = await new Promise((resolve) => {
+      const p = spawn('bash', ['-c', 'ulimit -f 2048; exec "$0" "$@"', process.execPath, cli, 'push', src, '--no-gitleaks', '--work-dir', work, '--allow-secrets', digest[1], '--allow-reason', 'random test data'], {
+        env: { ...process.env, OVERCLAW_URL: e.url, OVERCLAW_AGENT: 'alpha', OVERCLAW_TOKEN_FILE: keyFile, TMPDIR: work },
+      });
+      let stdout = ''; let stderr = '';
+      p.stdout.on('data', d => { stdout += d; }); p.stderr.on('data', d => { stderr += d; });
+      p.on('close', (code, sig) => resolve({ code, sig, stdout, stderr }));
+    });
+    assert.equal(out2.code, 0, out2.stderr);
+    const pushed = JSON.parse(out2.stdout.trim().split('\n').pop());
+    assert.ok(pushed.size > 2 * 1024 * 1024 * 5, 'the stored archive is far bigger than the 2 MB per-file limit');
+    assert.deepEqual(fs.readdirSync(work), [], 'stage folder removed');
+    assert.ok(!(out2.stdout + out2.stderr).includes(KEY));
+    const rec = (await e.client.get(pushed.id)).archive;
+    assert.equal(rec.secretScan.status, 'overridden');
+    assert.match(rec.secretScan.reason, /random test data/);
+  } finally { e.close(); }
 });
 
-test('secret scan: gitleaks findings are added to the built-in ones when installed', { skip: !C.haveCommand('gitleaks', ['version']) && 'gitleaks not installed' }, async () => {
-  const root = folderWith({ 'a.js': `const k = "${FAKE_GH}";` });
-  const r = await C.secretScan(root);
-  assert.equal(r.tool, 'gitleaks+builtin');
-  assert.ok(r.findings.some(f => f.rule.startsWith('gitleaks:')));
-  assert.ok(r.findings.some(f => f.rule === 'github-token'));
-  assert.ok(!JSON.stringify(r).includes(FAKE_GH));
+// ── staleness / resume ────────────────────────────────────────────────────
+
+test('no stale resume: an interrupted push leaves nothing to reuse, and the next push scans and uploads what is on disk now', { skip }, async () => {
+  const e = await env();
+  try {
+    const src = folderWith({ 'a.txt': 'one', 'cfg.txt': 'harmless' });
+    const work = tmp('oc-work-');
+    // 1. interrupted just before commit
+    await assert.rejects(C.pushFolder({ folder: src, client: e.client, log: silent, opts: { noGitleaks: true, workDir: work }, hooks: { beforeCommit: () => { throw new Error('simulated crash'); } } }), /simulated crash/);
+    assert.deepEqual(fs.readdirSync(work), [], 'no state or archive left in the work dir');
+    assert.equal((await e.store.listUploads('alpha')).length, 0, 'the half-finished upload was aborted on the server');
+    // 2. a secret appears afterwards: the new push must scan it, not reuse the earlier build
+    fs.writeFileSync(path.join(src, 'cfg.txt'), `token = ${FAKE_GH}\n`);
+    const blocked = await C.pushFolder({ folder: src, client: e.client, log: silent, opts: { noGitleaks: true, workDir: work } });
+    assert.equal(blocked.status, 'blocked');
+    assert.ok(blocked.findings.some(f => f.rule === 'github-token' && f.file === 'cfg.txt'));
+    assert.equal((await e.store.listRecords('alpha')).length, 0);
+    // 3. secret removed and file edited: only the current content is archived
+    fs.writeFileSync(path.join(src, 'cfg.txt'), 'edited later');
+    const ok = await C.pushFolder({ folder: src, client: e.client, log: silent, opts: { noGitleaks: true, workDir: work } });
+    assert.equal(ok.status, 'committed');
+    const dest = tmp('oc-restore-');
+    const r = await C.restoreArchive({ client: e.client, id: ok.id, dest, log: silent });
+    assert.equal(fs.readFileSync(path.join(r.target, 'cfg.txt'), 'utf8'), 'edited later');
+  } finally { e.close(); }
+});
+
+test('a file changed between the scan and the archive is caught and nothing is committed (same size, mtime restored)', { skip }, async () => {
+  const e = await env();
+  try {
+    const src = folderWith({ 'a.txt': 'AAAA', 'b.txt': 'bbbb' });
+    const hook = { afterScan: () => {
+      const f = path.join(src, 'a.txt'); const st = fs.statSync(f);
+      fs.writeFileSync(f, 'ZZZZ'); fs.utimesSync(f, st.atime, st.mtime); // same size, same mtime, new content
+    } };
+    await assert.rejects(C.pushFolder({ folder: src, client: e.client, log: silent, opts: { noGitleaks: true }, hooks: hook }), /does not match the manifest|changed while/);
+    assert.equal((await e.store.listRecords('alpha')).length, 0);
+    assert.equal((await e.store.listUploads('alpha')).length, 0);
+    const gone = folderWith({ 'a.txt': 'AAAA', 'b.txt': 'bbbb' });
+    await assert.rejects(C.pushFolder({ folder: gone, client: e.client, log: silent, opts: { noGitleaks: true }, hooks: { afterScan: () => fs.unlinkSync(path.join(gone, 'b.txt')) } }), /tar failed|does not match|changed while/);
+    assert.equal((await e.store.listRecords('alpha')).length, 0);
+  } finally { e.close(); }
+});
+
+// ── delete-local ──────────────────────────────────────────────────────────
+
+test('--delete-local deletes only a folder that still matches; an edit after the stream keeps it', { skip }, async () => {
+  const e = await env();
+  try {
+    const ok = folderWith({ 'a.txt': 'keep me until verified' });
+    const res = await C.pushFolder({ folder: ok, client: e.client, log: silent, opts: { noGitleaks: true, deleteLocal: true } });
+    assert.equal(res.deleted, true);
+    assert.equal(fs.existsSync(ok), false);
+
+    const edited = folderWith({ 'a.txt': 'v1' });
+    const res2 = await C.pushFolder({ folder: edited, client: e.client, log: silent, opts: { noGitleaks: true, deleteLocal: true },
+      hooks: { beforeCommit: () => fs.writeFileSync(path.join(edited, 'late.txt'), 'written after the scan') } });
+    assert.equal(res2.status, 'committed');
+    assert.equal(res2.deleted, false);
+    assert.equal(res2.deleteRefused, 'folder-changed');
+    assert.equal(fs.readFileSync(path.join(edited, 'late.txt'), 'utf8'), 'written after the scan');
+  } finally { e.close(); }
+});
+
+test('--delete-local is not honoured when the server refuses (low disk): the folder stays', { skip }, async () => {
+  const e = await env({ free: 10 * 1024 ** 3 });
+  try {
+    const src = folderWith({ 'a.txt': 'x'.repeat(1000) });
+    await assert.rejects(C.pushFolder({ folder: src, client: e.client, log: silent, opts: { noGitleaks: true, deleteLocal: true } }), /507/);
+    assert.ok(fs.existsSync(path.join(src, 'a.txt')));
+  } finally { e.close(); }
+});
+
+// ── scan gate and override ────────────────────────────────────────────────
+
+test('scan gate: findings block with a digest; override needs that digest and a reason; both land in the note; private keys never override', { skip }, async () => {
+  const brain = fakeBrain();
+  const e = await env({ brain });
+  try {
+    const src = folderWith({ 'cfg/app.js': `k = "${FAKE_AWS}"\n`, 'ok.txt': 'fine' });
+    const lines = [];
+    const blocked = await C.pushFolder({ folder: src, client: e.client, log: (l) => lines.push(l), opts: { noGitleaks: true } });
+    assert.equal(blocked.status, 'blocked');
+    assert.ok(lines.join('\n').includes(blocked.digest));
+    assert.ok(!lines.join('\n').includes(FAKE_AWS), 'value never printed');
+
+    const wrong = await C.pushFolder({ folder: src, client: e.client, log: silent, opts: { noGitleaks: true, allowSecrets: '0'.repeat(16), allowReason: 'a reason that is long enough' } });
+    assert.equal(wrong.status, 'blocked'); assert.match(wrong.error, /does not match/);
+    const noReason = await C.pushFolder({ folder: src, client: e.client, log: silent, opts: { noGitleaks: true, allowSecrets: blocked.digest, allowReason: 'meh' } });
+    assert.equal(noReason.status, 'blocked'); assert.match(noReason.error, /reason/);
+
+    const res = await C.pushFolder({ folder: src, client: e.client, log: silent, opts: { noGitleaks: true, allowSecrets: blocked.digest, allowReason: 'fixture key from the test suite' } });
+    assert.equal(res.status, 'committed');
+    const rec = (await e.client.get(res.id)).archive;
+    const note = brain.docs.get(rec.notePath).c;
+    assert.ok(note.includes('secret_scan: "unverified-client-claim"'));
+    assert.ok(note.includes('secret_scan_claim: "overridden"'));
+    assert.ok(note.includes(`secret_override_digest: "${blocked.digest}"`));
+    assert.ok(note.includes('fixture key from the test suite'));
+    assert.ok(note.includes('secret_scan_findings: 1'));
+
+    const pk = folderWith({ 'id.txt': `${FAKE_KEY_BLOCK}\nabc\n` });
+    const b2 = await C.pushFolder({ folder: pk, client: e.client, log: silent, opts: { noGitleaks: true } });
+    const refused = await C.pushFolder({ folder: pk, client: e.client, log: silent, opts: { noGitleaks: true, allowSecrets: b2.digest, allowReason: 'trying to override a key' } });
+    assert.equal(refused.status, 'blocked'); assert.match(refused.error, /never be overridden/);
+  } finally { e.close(); }
+});
+
+test('a server given an override with no digest or reason refuses it', async () => {
+  const { store } = makeStore();
+  const base = { name: 'p', maxBytes: 1000 };
+  await assert.rejects(store.initUpload('alpha', { ...base, secretScan: { status: 'overridden', findings: 2 } }), e => e.code === 'bad_override');
+  await assert.rejects(store.initUpload('alpha', { ...base, secretScan: { status: 'overridden', findings: 2, digest: 'abcdef0123456789', reason: 'no' } }), e => e.code === 'bad_override');
+  const up = await store.initUpload('alpha', { ...base, secretScan: { status: 'overridden', findings: 2, digest: 'abcdef0123456789', reason: 'reviewed by a human' } });
+  assert.equal(up.mode, 'stream');
+});
+
+// ── restore safety ────────────────────────────────────────────────────────
+
+test('restore: a malicious manifest.root never reaches the filesystem', async () => {
+  const dest = tmp('oc-restore-');
+  for (const bad of ['../evil', 'a/b', '..', '', '/abs', 'x\\y']) {
+    const stub = {
+      get: async () => ({ archive: { id: '20261206-000000-x-abcdef', sha256: 'a'.repeat(64), size: 1 } }),
+      manifest: async () => ({ root: bad, files: [] }),
+      download: async () => { throw new Error('must not download'); },
+    };
+    await assert.rejects(C.restoreArchive({ client: stub, id: 'x', dest, log: silent }), /safe path segment/, JSON.stringify(bad));
+  }
+  const stub = { get: async () => ({ archive: { id: 'i', sha256: 'a'.repeat(64) } }), manifest: async () => ({ root: 'proj', files: [{ path: '../../etc/x', type: 'file', size: 1, sha256: 'a'.repeat(64) }] }), download: async () => { throw new Error('no'); } };
+  await assert.rejects(C.restoreArchive({ client: stub, id: 'x', dest, log: silent }), /unsafe path/);
+  assert.deepEqual(fs.readdirSync(dest), []);
+});
+
+test('server: putManifest rejects an unsafe root, path or type', async () => {
+  const { store } = makeStore();
+  const data = crypto.randomBytes(100);
+  const up = await store.initUpload('alpha', { name: 'p', size: data.length, sha256: sha(data) });
+  const put = (m) => { const b = Buffer.from(JSON.stringify(m)); return store.putManifest('alpha', up.uploadId, b, sha(b)); };
+  const f = [{ path: 'a', size: 1, sha256: 'a'.repeat(64) }];
+  for (const root of ['../x', 'a/b', '..', '.', '', undefined, 'a\\b']) await assert.rejects(put({ root, files: f }), e => e.code === 'bad_manifest', String(root));
+  await assert.rejects(put({ root: 'p', files: [{ path: 'a/../b', size: 1, sha256: 'a'.repeat(64) }] }), e => e.code === 'bad_manifest');
+  await assert.rejects(put({ root: 'p', files: [{ path: 'a', type: 'device', size: 1 }] }), e => e.code === 'bad_manifest');
+  assert.equal((await put({ root: 'p', files: [...f, { path: 'd', type: 'dir', size: 0 }, { path: 'l', type: 'symlink', size: 0, target: 'a' }] })).ok, true);
+});
+
+test('restore: an archive whose contents differ from its manifest is refused before anything is extracted', { skip }, async () => {
+  const e = await env();
+  try {
+    // Craft a tar.zst that carries an extra file the manifest does not list, and store it through the normal fixed-size path.
+    const root = folderWith({ 'a.txt': 'hello', 'evil.sh': 'rm -rf nothing' });
+    const man = { root: 'proj', files: [{ path: 'a.txt', type: 'file', size: 5, sha256: sha('hello') }] };
+    const stage = tmp('oc-craft-'); fs.writeFileSync(path.join(stage, 'manifest.json'), JSON.stringify(man));
+    const tar = spawnSync('bash', ['-c', `tar -cf - --format=posix -C "${stage}" manifest.json -C "${path.dirname(root)}" proj | zstd -q -c`], { maxBuffer: 1 << 26 });
+    assert.equal(tar.status, 0);
+    const data = tar.stdout;
+    const up = await e.store.initUpload('alpha', { name: 'crafted', size: data.length, sha256: sha(data) });
+    const mb = Buffer.from(JSON.stringify(man)); await e.store.putManifest('alpha', up.uploadId, mb, sha(mb));
+    for (let i = 0; i < up.totalChunks; i++) { const c = data.subarray(i * up.chunkSize, Math.min(data.length, (i + 1) * up.chunkSize)); await e.store.putChunk('alpha', up.uploadId, i, Buffer.from(c), sha(c)); }
+    const rec = await e.store.commit('alpha', up.uploadId);
+    const dest = tmp('oc-restore-');
+    await assert.rejects(C.restoreArchive({ client: e.client, id: rec.id, dest, log: silent }), /does not match its manifest.*unexpected entry/);
+    assert.deepEqual(fs.readdirSync(dest), [], 'nothing extracted, temp folder cleaned');
+  } finally { e.close(); }
+});
+
+test('restore: a corrupted stored archive fails the sha check and leaves nothing behind', { skip }, async () => {
+  const e = await env();
+  try {
+    const src = folderWith({ 'a.bin': crypto.randomBytes(200 * 1024) });
+    const res = await C.pushFolder({ folder: src, client: e.client, log: silent, opts: { noGitleaks: true, allowSecrets: 'x' } });
+    // a.bin is binary => blocked; push it with the printed digest
+    const digest = res.digest;
+    const ok = await C.pushFolder({ folder: src, client: e.client, log: silent, opts: { noGitleaks: true, allowSecrets: digest, allowReason: 'random bytes for the test' } });
+    const stored = path.join(e.root, 'alpha', ok.id + '.tar.zst');
+    const b = fs.readFileSync(stored); b[b.length - 9] ^= 0xff; fs.writeFileSync(stored, b);
+    const dest = tmp('oc-restore-');
+    await assert.rejects(C.restoreArchive({ client: e.client, id: ok.id, dest, log: silent }));
+    assert.deepEqual(fs.readdirSync(dest), []);
+  } finally { e.close(); }
+});
+
+test('CLI: list works and the key never appears in output', { skip }, async () => {
+  const e = await env();
+  try {
+    const keyFile = path.join(tmp('oc-key-'), 'key'); fs.writeFileSync(keyFile, KEY);
+    const cli = path.join(__dirname, '..', 'scripts', 'overclaw-archive');
+    const r = await run([cli, 'list'], { OVERCLAW_URL: e.url, OVERCLAW_AGENT: 'alpha', OVERCLAW_TOKEN_FILE: keyFile });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /agent alpha/);
+    assert.ok(!(r.stdout + r.stderr).includes(KEY));
+    const bad = await run([cli, 'push', '/', '--no-gitleaks'], { OVERCLAW_URL: e.url, OVERCLAW_AGENT: 'alpha', OVERCLAW_TOKEN_FILE: keyFile });
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.stderr, /filesystem root/);
+  } finally { e.close(); }
+});
+
+test('admin delete route removes the archive and its index note; agents cannot delete', async () => {
+  const brain = fakeBrain(); brain.deleted = []; brain.deleteDoc = (p) => { brain.deleted.push(p); };
+  const { store } = makeStore({ brain });
+  const data = crypto.randomBytes(1000);
+  const { uploadAll } = require('./helpers/archive-fixtures');
+  const up = await uploadAll(store, 'alpha', data); const rec = await store.commit('alpha', up.uploadId);
+  const srv = await appWith(store, (req) => {
+    if (req.headers.authorization === 'Bearer agent') return { type: 'agent', name: 'alpha' };
+    if (req.headers.authorization === 'Bearer admin') return { type: 'user', name: 'jim', role: 'admin' };
+    return null;
+  });
+  const base = `http://127.0.0.1:${srv.address().port}/api/brain/archive/${rec.id}`;
+  try {
+    assert.equal((await fetch(base, { method: 'DELETE', headers: { Authorization: 'Bearer agent', 'X-Agent-Name': 'alpha' } })).status, 403);
+    assert.equal((await fetch(base + '?agent=alpha', { method: 'DELETE', headers: { Authorization: 'Bearer admin' } })).status, 200);
+    assert.deepEqual(brain.deleted, [rec.notePath]);
+    assert.equal((await store.listRecords('alpha')).length, 0);
+    assert.equal(fs.existsSync(path.join(store.cfg.root, 'alpha', rec.id + '.tar.zst')), false);
+  } finally { srv.close(); }
 });

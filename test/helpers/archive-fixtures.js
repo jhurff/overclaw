@@ -64,4 +64,22 @@ function appWith(store, actorFor) {
   return new Promise(resolve => { const srv = app.listen(0, '127.0.0.1', () => resolve(srv)); });
 }
 
-module.exports = { GB, CHUNK, sha, tmpRoot, makeStore, manifestFor, fakeBrain, uploadAll, sink, appWith };
+// Fake credentials are assembled at run time so this repo never contains a scannable secret.
+const FAKE_GH = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';
+const FAKE_AWS = 'AKIA' + 'ABCDEFGHIJKLMNOP';
+const FAKE_KEY_BLOCK = '-----BEGIN ' + 'OPENSSH PRIVATE KEY-----';
+
+/** Create <tmp>/proj with the given files (string or Buffer bodies). Returns the folder path. */
+function folderWith(files, name = 'proj') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-archive-src-'));
+  const root = path.join(dir, name);
+  fs.mkdirSync(root, { recursive: true });
+  for (const [rel, body] of Object.entries(files)) {
+    const p = path.join(root, rel);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, body);
+  }
+  return root;
+}
+
+module.exports = { GB, CHUNK, sha, tmpRoot, makeStore, manifestFor, fakeBrain, uploadAll, sink, appWith, FAKE_GH, FAKE_AWS, FAKE_KEY_BLOCK, folderWith };

@@ -261,3 +261,89 @@ test('routes: unconfigured host answers 503', async () => {
   } finally { srv.close(); }
 });
 
+
+// ── stream mode (size unknown at start) ───────────────────────────────────
+
+async function streamUp(store, agent, data, { maxBytes = data.length + CHUNK, name = 'proj', secretScan } = {}) {
+  const up = await store.initUpload(agent, { name, maxBytes, sourceHost: 'host-a', sourcePath: '/work/proj', secretScan });
+  const m = manifestFor([['a.txt', 10]]);
+  await store.putManifest(agent, up.uploadId, m, sha(m));
+  const n = Math.ceil(data.length / CHUNK);
+  for (let i = 0; i < n; i++) { const c = data.subarray(i * CHUNK, Math.min(data.length, (i + 1) * CHUNK)); await store.putChunk(agent, up.uploadId, i, Buffer.from(c), sha(c)); }
+  return { up, n };
+}
+
+test('stream: init needs maxBytes and reserves it against quota; a chunk past maxBytes is refused', async () => {
+  const { store } = makeStore({ quota: CHUNK * 10 });
+  await assert.rejects(store.initUpload('alpha', { name: 'p' }), e => e.code === 'bad_size');
+  const up = await store.initUpload('alpha', { name: 'p', maxBytes: CHUNK * 6 });
+  assert.equal(up.mode, 'stream'); assert.equal(up.totalChunks, null);
+  assert.equal((await store.usage('alpha')).pendingBytes, CHUNK * 6);
+  await assert.rejects(store.initUpload('alpha', { name: 'q', maxBytes: CHUNK * 6 }), e => e.code === 'quota_exceeded');
+  const big = crypto.randomBytes(CHUNK);
+  await assert.rejects(store.putChunk('alpha', up.uploadId, 6, big, sha(big)), e => e.code === 'over_max_bytes');
+  await store.putChunk('alpha', up.uploadId, 5, big, sha(big));
+});
+
+test('stream: commit checks count, size, sha, missing and short middle chunks', async () => {
+  const { store } = makeStore();
+  const data = crypto.randomBytes(CHUNK * 2 + 100);
+  const { up } = await streamUp(store, 'alpha', data);
+  const good = { size: data.length, sha256: sha(data), totalChunks: 3 };
+  await assert.rejects(store.commit('alpha', up.uploadId, { ...good, totalChunks: 2 }), e => e.code === 'bad_chunk_count');
+  await assert.rejects(store.commit('alpha', up.uploadId, { ...good, sha256: sha('x') }), e => e.code === 'sha_mismatch');
+  await assert.rejects(store.commit('alpha', up.uploadId, { ...good, size: data.length + CHUNK, totalChunks: 4 }), e => e.code === 'incomplete' || e.code === 'bad_chunk_length');
+  await assert.rejects(store.commit('alpha', up.uploadId, { ...good, size: data.length + 1 }), e => e.code === 'sha_mismatch' || e.code === 'bad_chunk_length');
+  await assert.rejects(store.commit('alpha', up.uploadId, {}), e => e.code === 'bad_size');
+  await assert.rejects(store.commit('alpha', up.uploadId, { size: CHUNK * 20, sha256: sha(data), totalChunks: 20 }), e => e.code === 'over_max_bytes');
+  const rec = await store.commit('alpha', up.uploadId, good);
+  assert.equal(rec.size, data.length); assert.equal(rec.sha256, sha(data));
+  assert.equal((await store.usage('alpha')).pendingBytes, 0);
+});
+
+test('stream: a short chunk in the middle and chunks past the declared end are refused', async () => {
+  const { store } = makeStore();
+  const up = await store.initUpload('alpha', { name: 'p', maxBytes: CHUNK * 5 });
+  const m = manifestFor([['a', 1]]); await store.putManifest('alpha', up.uploadId, m, sha(m));
+  const short = crypto.randomBytes(1000); const full = crypto.randomBytes(CHUNK);
+  await store.putChunk('alpha', up.uploadId, 0, short, sha(short));
+  await store.putChunk('alpha', up.uploadId, 1, full, sha(full));
+  const data = Buffer.concat([short, full]);
+  await assert.rejects(store.commit('alpha', up.uploadId, { size: data.length, sha256: sha(data), totalChunks: 2 }), e => e.code === 'bad_chunk_length');
+  const up2 = await store.initUpload('alpha', { name: 'p2', maxBytes: CHUNK * 5 });
+  await store.putManifest('alpha', up2.uploadId, m, sha(m));
+  await store.putChunk('alpha', up2.uploadId, 0, full, sha(full)); await store.putChunk('alpha', up2.uploadId, 1, full, sha(full));
+  await assert.rejects(store.commit('alpha', up2.uploadId, { size: full.length, sha256: sha(full), totalChunks: 1 }), e => e.code === 'extra_chunks');
+});
+
+test('stream: aborting an upload frees its quota reservation', async () => {
+  const { store } = makeStore({ quota: CHUNK * 10 });
+  const up = await store.initUpload('alpha', { name: 'p', maxBytes: CHUNK * 8 });
+  assert.equal((await store.usage('alpha')).pendingBytes, CHUNK * 8);
+  await store.abort('alpha', up.uploadId);
+  assert.equal((await store.usage('alpha')).pendingBytes, 0);
+});
+
+test('index note: backticks and wikilinks in names cannot break out; secret scan is an unverified client claim', async () => {
+  const brain = fakeBrain();
+  const { store } = makeStore({ brain });
+  const data = crypto.randomBytes(CHUNK + 5);
+  const { up } = await streamUp(store, 'alpha', data, { secretScan: { status: 'passed', findings: 0 } });
+  const man = Buffer.from(JSON.stringify({ version: 1, root: 'proj', files: [{ path: 'a`b`[[evil]]|c.txt', type: 'file', size: 3, sha256: 'a'.repeat(64) }] }));
+  await store.putManifest('alpha', up.uploadId, man, sha(man));
+  const rec = await store.commit('alpha', up.uploadId, { size: data.length, sha256: sha(data), totalChunks: 2 });
+  const note = brain.docs.get(rec.notePath).c;
+  assert.ok(!note.includes('a`b`'));
+  assert.ok(!note.includes('[[evil]]'));
+  assert.ok(note.includes('secret_scan: "unverified-client-claim"'));
+  assert.ok(note.includes('secret_scan_claim: "passed"'));
+});
+
+test('manifest: unsafe root names are refused', async () => {
+  const { store } = makeStore();
+  const up = await store.initUpload('alpha', { name: 'p', maxBytes: CHUNK });
+  for (const root of ['../x', 'a/b', '..', 'a\\b', '']) {
+    const m = Buffer.from(JSON.stringify({ root, files: [{ path: 'a', size: 1, sha256: 'a'.repeat(64) }] }));
+    await assert.rejects(store.putManifest('alpha', up.uploadId, m, sha(m)), e => e.code === 'bad_manifest', JSON.stringify(root));
+  }
+});
