@@ -20,6 +20,7 @@ const { LineageStore } = require('./lib/lineage');
 const registerLineageRoutes = require('./lib/lineageRoutes');
 const { SecurityStore, loadCatalog } = require('./lib/security');
 const registerSecurityRoutes = require('./lib/securityRoutes');
+const releases = require('./lib/releases');
 const agentWebhooks = new AgentWebhooks();
 
 const app = express();
@@ -2754,6 +2755,15 @@ app.get('/version', (req, res) => {
     version: getVersionPayload()
   });
 });
+
+// Release tracker: read-only /releases page and /api/releases (behind the login gate).
+let releaseTracker = null;
+try {
+  releaseTracker = releases.createReleaseTracker({ registry: releases.loadRegistry() });
+} catch (err) {
+  console.warn('Release tracker disabled: ' + err.message);
+}
+releases.registerReleasesRoutes(app, { tracker: releaseTracker });
 
 // Simple /status route
 app.get('/status', (req, res) => {
