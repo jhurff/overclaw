@@ -160,6 +160,14 @@ test('isBlockedIp covers private, metadata, CGNAT, ULA, and mapped forms', () =>
   assert.equal(isBlockedIp('ff00::1'), true);
   assert.equal(isBlockedIp('::ffff:224.0.0.1'), true);
   assert.equal(isBlockedIp('2002:e000:1::'), true);
+  // Reserved 240/4 and broadcast, including mapped and 6to4 embeddings
+  assert.equal(isBlockedIp('255.255.255.255'), true);
+  assert.equal(isBlockedIp('240.0.0.1'), true);
+  assert.equal(isBlockedIp('241.1.1.1'), true);
+  assert.equal(isBlockedIp('::ffff:255.255.255.255'), true);
+  assert.equal(isBlockedIp('::ffff:240.0.0.1'), true);
+  assert.equal(isBlockedIp('2002:ffff:ffff::'), true);
+  assert.equal(isBlockedIp('2002:f000:1::'), true);
 });
 
 test('set rejects userinfo, private literals, and IPv6-mapped literals', () => {
@@ -180,6 +188,9 @@ test('set rejects userinfo, private literals, and IPv6-mapped literals', () => {
     ['https://172.16.4.4/hook', /not allowed/],
     ['https://100.64.0.5/hook', /not allowed/],
     ['https://0.0.0.0/hook', /not allowed/],
+    ['https://255.255.255.255/hook', /not allowed/],
+    ['https://240.0.0.1/hook', /not allowed/],
+    ['https://[::ffff:255.255.255.255]/hook', /not allowed/],
     ['https://[::]/x', /not allowed/],
     ['https://2130706433/x', /not allowed/],
     ['https://0x7f000001/x', /not allowed/],
@@ -353,13 +364,26 @@ test('allowlist permits a tailnet host but still blocks loopback and metadata', 
   assert.equal(blockedMeta.error, 'blocked');
 });
 
-test('set rejects a custom Host header', () => {
+test('set rejects a custom Host header and other hop-by-hop or length headers', () => {
   const { w } = hooks();
-  assert.throws(() => w.set('alpha', { url: 'https://hooks.example/x', secret: 's', header: 'Host' }), /not allowed/);
-  assert.throws(() => w.set('alpha', { url: 'https://hooks.example/x', secret: 's', header: 'host' }), /not allowed/);
-  assert.throws(() => w.set('alpha', { url: 'https://hooks.example/x', secret: 's', header: 'Host: hooks.example' }), /not allowed/);
+  const forbidden = [
+    'Host', 'host', 'Host: hooks.example',
+    'Connection', 'connection', 'CONNECTION',
+    'Transfer-Encoding', 'transfer-encoding',
+    'Content-Length', 'content-length',
+    'TE', 'te',
+    'Upgrade', 'upgrade',
+    'Proxy-Authorization', 'proxy-authorization',
+    'Trailer', 'trailer',
+    'Trailer: x',
+  ];
+  for (const header of forbidden) {
+    assert.throws(() => w.set('alpha', { url: 'https://hooks.example/x', secret: 's', header }), /not allowed/, header);
+  }
   w.set('alpha', { url: 'https://hooks.example/x', secret: 's', header: 'Authorization' });
   assert.equal(w.get('alpha').header, 'Authorization');
+  w.set('alpha', { url: 'https://hooks.example/x', secret: 's', header: 'X-Webhook-Key' });
+  assert.equal(w.get('alpha').header, 'X-Webhook-Key');
 });
 
 test('webhook HTTPS agent ignores environment proxies', () => {
@@ -382,6 +406,10 @@ test('allowlist cannot bypass 6to4 private embeddings, Teredo, or multicast', as
     ['2001::1', 6],
     ['ff02::1', 6],
     ['224.0.0.1', 4],
+    ['255.255.255.255', 4],
+    ['240.0.0.1', 4],
+    ['::ffff:255.255.255.255', 6],
+    ['2002:ffff:ffff::', 6],
   ]) {
     const { w } = hooks({
       allowlist: ['tailnet-host.example'],
