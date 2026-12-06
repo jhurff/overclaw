@@ -400,3 +400,50 @@ test('global cap: reserves across agents, refuses over the cap, is reported in u
   await free.initUpload('beta', { name: 'q', maxBytes: CHUNK * 50 });
   assert.equal((await free.usage('alpha')).globalQuotaBytes, undefined);
 });
+
+test('mdCell: backslashes are escaped first so they cannot undo a later pipe escape', () => {
+  assert.equal(A.mdCell('a|b'), 'a\\|b');
+  assert.equal(A.mdCell('a\\b'), 'a\\\\b');
+  // input a, backslash, pipe, b  ->  a, \\, \\, \|, b
+  assert.equal(A.mdCell('a\\|b'), 'a\\\\\\|b');
+  assert.equal(A.mdCell('end\\'), 'end\\\\');
+  assert.ok(!A.mdCell('x\\`y[[z]]').includes('`'));
+  assert.ok(!A.mdCell('x\\`y[[z]]').includes('[['));
+});
+
+test('prototype agent names are not treated as configured and never get an undefined quota', async () => {
+  const { store } = makeStore(); // allowUnlistedAgents defaults false; only alpha and beta
+  assert.equal(Object.getPrototypeOf(store.cfg.agents), null);
+  assert.equal(Object.hasOwn(store.cfg.agents, 'constructor'), false);
+  // constructor is all lowercase, so it passes AGENT_RE and must be stopped by the map lookup.
+  assert.ok(A.AGENT_RE.test('constructor'));
+  assert.throws(() => store.agentConfig('constructor'), e => e.code === 'agent_not_configured' && e.status === 403);
+  await assert.rejects(store.initUpload('constructor', { name: 'p', maxBytes: 1000 }), e => e.code === 'agent_not_configured' && e.status === 403);
+  await assert.rejects(store.usage('constructor'), e => e.code === 'agent_not_configured');
+  // __proto__, toString and hasOwnProperty fail AGENT_RE (underscores or capitals) and are 400.
+  for (const name of ['__proto__', 'toString', 'hasOwnProperty']) {
+    assert.equal(A.AGENT_RE.test(name), false, name);
+    assert.throws(() => store.agentConfig(name), e => e.code === 'bad_agent' && e.status === 400, name);
+    await assert.rejects(store.initUpload(name, { name: 'p', maxBytes: 1000 }), e => e.code === 'bad_agent' && e.status === 400, name);
+  }
+  const srv = await appWith(store, (req) => ({ type: 'agent', name: req.headers['x-agent-name'] || 'constructor' }));
+  try {
+    const r = await fetch(`http://127.0.0.1:${srv.address().port}/api/brain/archive`, { headers: { 'X-Agent-Name': 'constructor' } });
+    assert.equal(r.status, 403);
+    const j = await r.json();
+    assert.equal(j.code, 'agent_not_configured');
+    assert.ok(!j.usage, 'no usage object with an undefined quota');
+    // The route lowercases the header, so toString / hasOwnProperty become
+    // ordinary unlisted names and get 403. __proto__ still fails AGENT_RE (400).
+    for (const name of ['toString', 'hasOwnProperty']) {
+      const r2 = await fetch(`http://127.0.0.1:${srv.address().port}/api/brain/archive`, { headers: { 'X-Agent-Name': name } });
+      assert.equal(r2.status, 403, name);
+      const j2 = await r2.json();
+      assert.equal(j2.code, 'agent_not_configured', name);
+      assert.ok(!j2.usage);
+    }
+    const r3 = await fetch(`http://127.0.0.1:${srv.address().port}/api/brain/archive`, { headers: { 'X-Agent-Name': '__proto__' } });
+    assert.equal(r3.status, 400);
+    assert.equal((await r3.json()).code, 'bad_agent');
+  } finally { srv.close(); }
+});
