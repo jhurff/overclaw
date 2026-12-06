@@ -1,6 +1,6 @@
 # Brain Archive remote ingest (design)
 
-Status: design only. No code, no buckets, no credentials and no cloud changes have been made. This document is the review surface for a later implementation, after the operator approves the store and the identities listed at the end.
+Status: design only. No code, no buckets, no credentials and no cloud changes have been made. This document is the review surface for a later implementation, after the operator approves the store and the identities listed at the end. [Phase 1](#phase-1) is a planned, narrower first slice: GCS, no relay, one pilot agent, with age encryption, a host re-scan and signed receipts, aiming to ship in days once the cloud resources exist. The relay and multi-agent support stay in a later phase.
 
 Today an agent can push, list and restore only if it can make HTTPS calls to the OverClaw host. Agents on computers with no LAN path and no tailnet cannot. The aim is to make Brain Archive work for those agents as an OverClaw feature, with no Tailscale, no Funnel and no new inbound ports on the OverClaw host. The existing server API, on-disk layout, quotas, disk floor and index notes stay as they are. The host's listen address is unchanged.
 
@@ -294,6 +294,104 @@ The first build is not complete without tests for:
 - Forged manifest agent: a `complete.json` or manifest that names a different agent than the object path is rejected.
 - `--delete-local` without a valid signed receipt: exit non-zero, folder kept.
 
+
+## Phase 1
+
+Plan only. This section is the proposed first slice so a single remote agent can archive without Tailscale, without a minting relay, and without waiting on R2. It has not been built, and none of the cloud resources below have been created.
+
+### Scope
+
+In scope for Phase 1:
+
+- One GCS bucket and the no-relay credential path (a long-lived service account key held by the pilot agent, limited by IAM prefix conditions). R2 and the minting relay are out.
+- A single configured pilot agent. The poller and the CLI refuse any other agent name on the remote path. Multi-agent support comes later, with the relay.
+- The security controls already required of the full design: client-side `age` encryption to the host public key before the first PUT; outbox objects encrypted to an agent-supplied public key; host re-scan after decrypt (same isolated gitleaks, non-overridable findings always refuse); host-signed receipts; `--delete-local` verifies the signature and a host-staged copy; inbox TOCTOU (download once, pin etag or generation); size check against `maxArchiveBytes` and quota before download; capped zstd output; receipts kept plus host `upload-id + innerSha256 + size` idempotency; object versioning; poller rejects `..`, `//`, and names that fail `AGENT_RE`.
+- The existing local and LAN API is unchanged. The host listen address is unchanged. The Brain token is not used.
+
+Out of Phase 1 (later):
+
+- The minting relay, relay tokens, and 15-minute single-object signed GET URLs. In Phase 1 the pilot service account itself has `storage.objects.get` on `outbox/<pilot-agent>/objects/` and `.../tickets/` (objects are still age-encrypted and expire in hours). That is broader than a one-object URL, and is accepted only because there is no relay to mint a tighter cred.
+- Multi-agent remote ingest.
+- Enabling R2, a Cloudflare Worker, or Cloud Run.
+- Any cloud write by this repository. The operator creates the resources below before implementation starts.
+
+### Exact GCS resources and IAM
+
+Nothing below has been created. Names are proposals.
+
+**Project.** A GCP project the operator names. Using a project that already serves another product is an explicit yes, not an assumption. Prefer a project whose Cloud Storage Always Free allowance is unused, or a dedicated project.
+
+**Bucket.** `overclaw-archive-inbox`
+
+- Location: `us-east1` (Always Free region, close to the OverClaw host).
+- Storage class: Standard.
+- Uniform bucket-level access: on.
+- Public access prevention: enforced.
+- Object versioning: on.
+- No `allUsers` or `allAuthenticatedUsers` bindings.
+
+**Lifecycle** (bucket rules):
+
+- Prefix `inbox/`: delete after 7 days.
+- Prefix `outbox/`: delete after 1 day, as a safety net. GCS lifecycle age is measured in days, so the host poller is what expires outbox objects, tickets and requests in hours.
+- Prefix `receipts/`: no delete rule. Receipts are kept.
+
+**Custom roles** in the same project (these avoid `roles/storage.objectViewer` and `roles/storage.objectAdmin`, which include list or write more broadly than we want):
+
+- `overclaw.archive.objectCreate`: `storage.objects.create` only.
+- `overclaw.archive.objectGet`: `storage.objects.get` only.
+- `overclaw.archive.hostIngest`: `storage.objects.get`, `storage.objects.list`, `storage.objects.create`, `storage.objects.delete`, and `storage.buckets.get`.
+
+**Pilot agent service account.** `overclaw-archive-pilot@<project>.iam.gserviceaccount.com`
+
+Bind these roles on the bucket (not project-wide), with IAM conditions. Replace `<pilot-agent>` with the configured pilot agent's lowercase name, which must already match `AGENT_RE`.
+
+1. Role `projects/<project>/roles/overclaw.archive.objectCreate`, member the pilot SA, condition title `pilot-write-prefixes`, expression:
+
+```
+resource.name.startsWith("projects/_/buckets/overclaw-archive-inbox/objects/inbox/<pilot-agent>/") ||
+resource.name.startsWith("projects/_/buckets/overclaw-archive-inbox/objects/outbox/<pilot-agent>/requests/")
+```
+
+2. Role `projects/<project>/roles/overclaw.archive.objectGet`, member the pilot SA, condition title `pilot-read-prefixes`, expression:
+
+```
+resource.name.startsWith("projects/_/buckets/overclaw-archive-inbox/objects/receipts/<pilot-agent>/") ||
+resource.name.startsWith("projects/_/buckets/overclaw-archive-inbox/objects/outbox/<pilot-agent>/tickets/") ||
+resource.name.startsWith("projects/_/buckets/overclaw-archive-inbox/objects/outbox/<pilot-agent>/objects/")
+```
+
+The pilot SA is not granted `storage.objects.list`, `storage.objects.delete`, `storage.objects.update`, `storage.objects.copy`, or any bucket-wide role. A single JSON key is issued for this SA, stored only on that agent's machine at mode 0600, distinct from the Brain token. This is a long-lived key; rotation is manual. That is the trade-off for skipping the relay.
+
+**Host reader identity.** `overclaw-archive-ingest@<project>.iam.gserviceaccount.com`
+
+Bind `projects/<project>/roles/overclaw.archive.hostIngest` on the bucket only, with no other buckets and no `storage.admin`. This identity lists and pulls `inbox/`, writes signed receipts, and stages and deletes `outbox/` objects. It is not granted delete on a prefix-wide `DeleteObjectsByPrefix` API beyond ordinary per-object delete. The credential file lives at `/home/<service-user>/.config/overclaw/archive-ingest.json`, mode 0600, referenced from `config/archive.json` as `remote.credentialFile`. The host age private key and the receipt signing key are not in that file; they arrive through the operator's secret-card process as separate 0600 files.
+
+**APIs.** Cloud Storage API on the chosen project (no other APIs are required for Phase 1).
+
+### Phase 1 ETA
+
+About **four days** after the bucket, both service accounts, the IAM bindings, one pilot key, one host key, and the secret-card age and receipt keys are in place:
+
+- Day 1: CLI remote transport to GCS, `age` encrypt, receipt poll and signature verify.
+- Day 2: host poller (pinned download, decrypt, size and zstd caps, existing store commit, signed receipts, idempotency).
+- Day 3: isolated re-scan, restore outbox, `--delete-local` against a signed receipt and a host-staged copy, crash safety.
+- Day 4: abuse tests (receipt forgery, prefix escape against the IAM conditions, etag change, zstd bomb, forged manifest agent, `--delete-local` without a valid signed receipt), docs, and a QA pass.
+
+The later relay and multi-agent work stay on the earlier two-week calendar and do not block this slice. The current LAN path stays up, so a pilot that can already reach the host does not wait on Phase 1.
+
+### Phase 1 asks for the operator
+
+Please answer these before any Phase 1 build that touches the cloud. Nothing below has been created.
+
+1. **Project.** Name the GCP project for this bucket. Confirm whether a project already used for another product is acceptable, or whether this should be a dedicated project.
+2. **Bucket.** Approve creating `overclaw-archive-inbox` in `us-east1`, with uniform access, public access prevention, versioning, and the lifecycle rules above.
+3. **Pilot service account and IAM.** Approve creating `overclaw-archive-pilot@<project>.iam.gserviceaccount.com` and the two prefix-conditioned bindings (create on `inbox/<pilot-agent>/` and `outbox/<pilot-agent>/requests/`; get on `receipts/<pilot-agent>/`, `outbox/<pilot-agent>/tickets/`, and `outbox/<pilot-agent>/objects/`). The operator names the pilot agent, which must match `AGENT_RE`.
+4. **Host service account and IAM.** Approve creating `overclaw-archive-ingest@<project>.iam.gserviceaccount.com` with `overclaw.archive.hostIngest` on this bucket only, and storing its key at `/home/<service-user>/.config/overclaw/archive-ingest.json` (0600).
+5. **Keys.** Approve one JSON key for the pilot SA (on that agent's machine, 0600) and the host key above. Install the age private key and the receipt signing key through the secret-card process, as separate 0600 files. Distribute the public halves to the pilot agent.
+6. **Spend.** For a bucket in `us-east1` with unused Always Free, expected cost is pennies or zero at the modelled 25 GB pilot and 10 GB/month. If Always Free does not apply, expect about $3 of egress for a 25 GB pull and about $1.20 per 10 GB/month. Please confirm.
+7. **Leave the host bind address as it is.** Do not use the Brain token for bucket access or for the poller. Do not enable R2 for Phase 1.
+
 ## Asks for the operator
 
 Nothing below has been created. Please answer these before any build that touches the cloud:
@@ -317,7 +415,7 @@ After the operator answers the asks and a security review of this revised design
 - Relay: explicit per-prefix action lists, token hash store, rotate, immediate revoke, rate limits, and the 15-minute single-object GET: about two working sessions.
 - Tests (fake bucket, the abuse list above, partial upload, crash mid-move, prefix isolation), docs and a QA pass: about two sessions.
 
-Calendar estimate: about two weeks after approval, including security review and QA, if the bucket, identities and secret-card keys are ready at the start. That is longer than the earlier one-week estimate, because encryption, the server re-scan, signed receipts, token lifecycle and the abuse tests are now in the first build. The current LAN path and the existing host setup stay in place the whole time, so a pilot that can already reach the host does not wait on this work.
+Calendar estimate for the full design (relay plus multi-agent): about two weeks after approval, including security review and QA, if the bucket, identities and secret-card keys are ready at the start. Phase 1, which drops the relay and limits the work to one agent, is about four days; see [Phase 1](#phase-1). That is longer than the earlier one-week estimate, because encryption, the server re-scan, signed receipts, token lifecycle and the abuse tests are now in the first build. The current LAN path and the existing host setup stay in place the whole time, so a pilot that can already reach the host does not wait on this work.
 
 ## Out of scope for the first build
 
