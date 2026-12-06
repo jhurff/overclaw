@@ -595,10 +595,69 @@ test('push: patterns that would exclude the root or the manifest are refused', {
   } finally { e.close(); }
 });
 
-test('push and restore round-trip with bsdtar (OVERCLAW_TAR)', { skip: skipBsd }, async () => {
+function absBin(name) {
+  for (const p of ['/usr/bin/' + name, '/bin/' + name]) {
+    try { if (fs.lstatSync(p).isFile()) return p; } catch {}
+  }
+  return null;
+}
+const BSDTAR = absBin('bsdtar');
+const GNUTAR = absBin('tar');
+
+async function withTar(bin, fn) {
   const prev = process.env.OVERCLAW_TAR;
-  process.env.OVERCLAW_TAR = 'bsdtar';
+  process.env.OVERCLAW_TAR = bin;
+  try { return await fn(); }
+  finally {
+    if (prev === undefined) delete process.env.OVERCLAW_TAR;
+    else process.env.OVERCLAW_TAR = prev;
+  }
+}
+
+test('OVERCLAW_TAR must be an absolute path to a regular file', () => {
+  const prev = process.env.OVERCLAW_TAR;
+  const expectAbs = /absolute path to a regular/;
   try {
+    process.env.OVERCLAW_TAR = 'bsdtar';
+    assert.throws(() => C.resolveTar(), expectAbs);
+    process.env.OVERCLAW_TAR = './tar';
+    assert.throws(() => C.resolveTar(), expectAbs);
+    const dir = tmp('oc-tar-dir-');
+    process.env.OVERCLAW_TAR = dir;
+    assert.throws(() => C.resolveTar(), expectAbs);
+    process.env.OVERCLAW_TAR = path.join(dir, 'missing');
+    assert.throws(() => C.resolveTar(), expectAbs);
+    if (BSDTAR) {
+      process.env.OVERCLAW_TAR = BSDTAR;
+      assert.equal(C.resolveTar().flavor, 'bsd');
+      assert.equal(C.resolveTar().bin, BSDTAR);
+    }
+    if (GNUTAR) {
+      process.env.OVERCLAW_TAR = GNUTAR;
+      const t = C.resolveTar();
+      assert.ok(t.flavor === 'gnu' || t.flavor === 'bsd', t.flavor);
+    }
+  } finally {
+    if (prev === undefined) delete process.env.OVERCLAW_TAR;
+    else process.env.OVERCLAW_TAR = prev;
+  }
+});
+
+test('bsdTarNameBatches packs extra hard-link names in inode-unique batches', () => {
+  const entries = [
+    { path: 'a.txt', type: 'file', ino: '10' },
+    { path: 'b.txt', type: 'file', ino: '10' },
+    { path: 'c.txt', type: 'file', ino: '11' },
+    { path: 'd.txt', type: 'file', ino: '10' },
+    { path: 'dir', type: 'dir', ino: '1' },
+  ];
+  const s = C.bsdTarNameBatches('proj', entries);
+  assert.deepEqual(s.main, ['proj', 'proj/a.txt', 'proj/c.txt', 'proj/dir']);
+  assert.deepEqual(s.extraBatches, [['proj/b.txt'], ['proj/d.txt']]);
+});
+
+test('push and restore round-trip with bsdtar (OVERCLAW_TAR)', { skip: skipBsd || !BSDTAR && 'bsdtar not at an absolute path' }, async () => {
+  await withTar(BSDTAR, async () => {
     assert.equal(C.resolveTar().flavor, 'bsd');
     const e = await env();
     try {
@@ -610,6 +669,7 @@ test('push and restore round-trip with bsdtar (OVERCLAW_TAR)', { skip: skipBsd }
       });
       fs.mkdirSync(path.join(src, 'emptydir'));
       fs.symlinkSync('ok.txt', path.join(src, 'ln'));
+      fs.linkSync(path.join(src, 'ok.txt'), path.join(src, 'ok-hard.txt'));
       const res = await C.pushFolder({ folder: src, client: e.client, log: silent, opts: { noGitleaks: true } });
       assert.equal(res.status, 'committed', res.error || res.status);
       const man = await e.client.manifest(res.id);
@@ -618,6 +678,7 @@ test('push and restore round-trip with bsdtar (OVERCLAW_TAR)', { skip: skipBsd }
       const dest = tmp('oc-bsd-restore-');
       const r = await C.restoreArchive({ client: e.client, id: res.id, dest, log: silent });
       assert.equal(fs.readFileSync(path.join(r.target, 'ok.txt'), 'utf8'), 'hello');
+      assert.equal(fs.readFileSync(path.join(r.target, 'ok-hard.txt'), 'utf8'), 'hello');
       assert.equal(fs.readFileSync(path.join(r.target, 'notes/a.md'), 'utf8'), '# hi\n');
       assert.equal(fs.readFileSync(path.join(r.target, 'empty.txt'), 'utf8'), '');
       assert.ok(fs.lstatSync(path.join(r.target, 'ln')).isSymbolicLink());
@@ -625,8 +686,77 @@ test('push and restore round-trip with bsdtar (OVERCLAW_TAR)', { skip: skipBsd }
       assert.ok(fs.statSync(path.join(r.target, 'emptydir')).isDirectory());
       assert.ok(!fs.existsSync(path.join(r.target, 'node_modules')));
     } finally { e.close(); }
-  } finally {
-    if (prev === undefined) delete process.env.OVERCLAW_TAR;
-    else process.env.OVERCLAW_TAR = prev;
+  });
+});
+
+test('push with hard links commits and restores under both GNU tar and bsdtar', { skip: skipTar }, async () => {
+  const bins = [];
+  if (GNUTAR) bins.push(GNUTAR);
+  if (BSDTAR) bins.push(BSDTAR);
+  assert.ok(bins.length, 'no absolute tar binary found');
+  for (const bin of bins) {
+    await withTar(bin, async () => {
+      const e = await env();
+      try {
+        const src = folderWith({ 'readme.txt': 'synthetic', 'notes/a.md': '# hi\n' });
+        fs.linkSync(path.join(src, 'readme.txt'), path.join(src, 'hardlinked.txt'));
+        fs.linkSync(path.join(src, 'readme.txt'), path.join(src, 'also-hard.txt'));
+        const res = await C.pushFolder({ folder: src, client: e.client, log: silent, opts: { noGitleaks: true } });
+        assert.equal(res.status, 'committed', `${bin}: ${res.error || res.status}`);
+        const work = tmp('oc-hl-dl-');
+        const file = path.join(work, 'a.tar.zst');
+        await C.downloadVerified(e.client, res.id, file, res.sha256);
+        const listing = await C.runTarListing(file);
+        const hard = [...listing.entries].filter(([, v]) => v.type === 'hardlink');
+        assert.equal(hard.length, 0, `${bin} packed a hardlink entry: ${hard.map(([k]) => k).join(', ')}`);
+        for (const name of ['proj/readme.txt', 'proj/hardlinked.txt', 'proj/also-hard.txt']) {
+          const ent = listing.entries.get(name);
+          assert.ok(ent && ent.type === 'file', `${bin}: ${name} should be a regular file`);
+        }
+        const dest = tmp('oc-hl-restore-');
+        const r = await C.restoreArchive({ client: e.client, id: res.id, dest, log: silent });
+        assert.equal(fs.readFileSync(path.join(r.target, 'readme.txt'), 'utf8'), 'synthetic');
+        assert.equal(fs.readFileSync(path.join(r.target, 'hardlinked.txt'), 'utf8'), 'synthetic');
+        assert.equal(fs.readFileSync(path.join(r.target, 'also-hard.txt'), 'utf8'), 'synthetic');
+      } finally { e.close(); }
+    });
   }
+});
+
+function setUserXattr(file, key, val) {
+  const a = spawnSync('setfattr', ['-n', key, '-v', val, file], { encoding: 'utf8' });
+  if (a.status === 0) return true;
+  const py = spawnSync('python3', ['-c', 'import os,sys; os.setxattr(sys.argv[1], sys.argv[2], sys.argv[3].encode())', file, key, val], { encoding: 'utf8' });
+  return py.status === 0;
+}
+
+const skipXattr = (() => {
+  if (skipBsd || !BSDTAR) return skipBsd || 'bsdtar not at an absolute path';
+  const d = mkTmp('oc-xattr-probe-');
+  const f = path.join(d, 't');
+  fs.writeFileSync(f, 'x');
+  return setUserXattr(f, 'user.pr68probe', 'ok') ? false : 'filesystem does not support user xattrs';
+})();
+
+test('bsdtar push does not pack file xattrs', { skip: skipXattr }, async () => {
+  assert.ok(C.tarFlagArgs(BSDTAR, 'bsd').includes('--no-xattrs'));
+  await withTar(BSDTAR, async () => {
+    const e = await env();
+    try {
+      const src = folderWith({ 'ok.txt': 'hello' });
+      const marked = path.join(src, 'ok.txt');
+      const secret = 'xattr-value-pr68-must-not-appear';
+      assert.ok(setUserXattr(marked, 'user.pr68', secret), 'could not set user.pr68');
+      const res = await C.pushFolder({ folder: src, client: e.client, log: silent, opts: { noGitleaks: true } });
+      assert.equal(res.status, 'committed', res.error || res.status);
+      const work = tmp('oc-xattr-dl-');
+      const file = path.join(work, 'a.tar.zst');
+      await C.downloadVerified(e.client, res.id, file, res.sha256);
+      const raw = spawnSync('zstd', ['-q', '-dc', file], { maxBuffer: 8 * 1024 * 1024 });
+      assert.equal(raw.status, 0);
+      const body = raw.stdout.toString('latin1');
+      assert.ok(!body.includes(secret), 'xattr value leaked into the archive');
+      assert.ok(!/SCHILY\.xattr|LIBARCHIVE\.xattr/.test(body), 'xattr pax keys present in the archive');
+    } finally { e.close(); }
+  });
 });

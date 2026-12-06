@@ -133,7 +133,7 @@ Every commit writes a Brain note. File names, paths and host names are escaped (
 
 ## CLI: `scripts/overclaw-archive`
 
-Node 18+ with built-ins only, plus **GNU tar or bsdtar** and `zstd` on the PATH. The CLI prefers `OVERCLAW_TAR`, then `gtar`, then `tar` if it is GNU, then `bsdtar`. On macOS, GNU tar (`brew install gnu-tar`, `OVERCLAW_TAR=gtar`) is still preferred; the system `bsdtar` is a supported fallback. `gitleaks` is optional but recommended.
+Node 18+ with built-ins only, plus **GNU tar or bsdtar** and `zstd` on the PATH. The CLI prefers `OVERCLAW_TAR` (an absolute path to a regular GNU tar or bsdtar binary), then `gtar`, then `tar` if it is GNU, then `bsdtar`. On macOS, GNU tar (`brew install gnu-tar`, `OVERCLAW_TAR=/opt/homebrew/bin/gtar`) is still preferred; the system `bsdtar` is a supported fallback. The bsdtar path packs hard links as regular files (GNU uses `--hard-dereference`) and passes `--no-xattrs`, `--no-acls` and `--no-fflags` when the binary accepts them, so the archive holds only what the scan saw. `gitleaks` is optional but recommended.
 
 ```
 export OVERCLAW_URL=https://<overclaw-host>
