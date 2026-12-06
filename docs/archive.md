@@ -27,8 +27,10 @@ overclaw-archive push <folder>
                                                    -> chunk lengths checked, whole
                                                       file re-hashed, moved into
                                                       <root>/<agent>/, index note written
-  9. (--delete-local) only after: GET record (sha + size match), zstd -t of a fresh
-     download, tar listing == manifest, and a full re-hash of the folder == manifest
+  9. (--delete-local) only after: GET record (sha + size match), a FRESH re-download that
+     is streamed (not stored): sha256 + size == record, zstd decode (zstd -t) ok, tar
+     listing == manifest, and a full re-hash of the folder == manifest. Any failure keeps
+     the folder and exits 4
 ```
 
 The only local disk use is the small manifest and file list in `--work-dir` (default: system temp, mode 0700). Peak disk use on the agent host does not depend on folder size. A test runs a 14 MB push under `ulimit -f 2048` (no file may exceed 2 MB) to prove this.
@@ -39,7 +41,7 @@ The only local disk use is the small manifest and file list in `--work-dir` (def
 
 ```
 <root>/<agent>/
-  <id>.tar.zst          the archive (mode 0640)
+  <id>.tar.zst          the archive (mode 0600; the root and agent folders are 0700)
   <id>.manifest.json    the manifest the client uploaded
   <id>.record.json      id, agent, size, sha256, source host and path, scan claim, note path
   .uploads/<upload>/    in-progress uploads: meta.json, data.part, chunks/<n> ("<sha256> <length>")
@@ -59,6 +61,7 @@ Copy `config/archive.example.json` to `config/archive.json` on the host (gitigno
 | `minFreeBytes` | 100 GB | Writes are refused (`507 low_disk`) when free space is under this, or would drop under it after the incoming bytes. Reads, list and restore keep working. |
 | `chunkSize` | 8 MB | Chunk size. Clients must use the server's value. |
 | `maxArchiveBytes` | 200 GB | Largest single archive accepted. |
+| `globalQuotaBytes` | 0 (no cap) | Optional cap on committed archives plus open reservations across **all** agents. An upload that would pass it is refused (`413 global_quota_exceeded`). Per-agent quotas still apply. |
 | `uploadTtlHours` | 72 | Open uploads idle longer than this are deleted. |
 | `agents.<name>.quotaBytes` | none | Per-agent quota. Committed archives plus open uploads count against it. |
 | `agents.<name>.noteDir` | none | Per-agent Brain folder for index notes. `{agent}` and `{Agent}` are filled in. |
@@ -66,6 +69,8 @@ Copy `config/archive.example.json` to `config/archive.json` on the host (gitigno
 | `defaultQuotaBytes` | 0 | Quota for unlisted agents when `allowUnlistedAgents` is true. |
 | `indexNote.dirTemplate` | `Archive/{Agent}` | Brain folder for index notes when the agent has no `noteDir`. |
 | `indexNote.largestItems` | 10 | How many largest files the note lists. |
+
+The root must not be inside, equal to, or contain the vault, the OverClaw repo or the data directory (symlinks are resolved); otherwise the feature stays off and logs why. It is created with mode 0700 and tightened to 0700 if an earlier version left it looser. Archive, manifest, record and upload files are 0600.
 
 Agent names are plain lowercase (`^[a-z][a-z0-9-]{0,31}$`), the same value the agent sends in `X-Agent-Name`.
 
@@ -140,7 +145,11 @@ overclaw-archive list
 overclaw-archive restore <id> [dest] [--no-extract] [--force] [--no-verify-files]
 ```
 
-Exit codes: `0` ok, `1` error, `2` usage, `3` push blocked by the scan, `4` pushed but `--delete-local` was refused (the folder is kept).
+Exit codes: `0` ok, `1` error (restore failures are `1`), `2` usage, `3` push blocked by the scan, `4` pushed but `--delete-local` was refused (the folder is kept), `130` / `143` interrupted by SIGINT / SIGTERM.
+
+**Interrupts.** On SIGINT or SIGTERM a push stops `tar` and `zstd`, aborts its server-side upload (releasing the quota reservation) and removes its stage folder before exiting. Nothing is committed. A hard kill (SIGKILL, power loss) cannot run cleanup; the server prunes the reservation after `uploadTtlHours`.
+
+**Block messages.** The `--allow-secrets <digest>` hint and the digest are shown only when every finding is overridable. If any finding can never be overridden, the message says so and each such finding is marked.
 
 **Roots.** The folder is resolved with `realpath`. A symlink root, `/`, `$HOME`, or any folder that contains `$HOME` is refused. The archived name is the folder's own basename.
 
@@ -222,6 +231,7 @@ Then point the CLI at `http://127.0.0.1:18355` with `OVERCLAW_AGENT=dev-agent` a
 - server: chunk and sha validation, manifest and `root` checks, fixed and stream uploads, quota reservation, commit checks, index note escaping, low-disk refusal, restore integrity, route roles.
 - scan: name rules, `.ssh` allow list, long lines, UTF-16, big/binary/unreadable/special files, override rules, gitleaks config/ignore/env bypass attempts, a real gitleaks fingerprint in `.gitleaksignore`, `.git` history.
 - tar: the pure-JS tar reader, manifest comparison, safe-root and safe-path rules.
+- follow-ups: `--delete-local` re-download verification (corrupted download keeps the folder, in process and through the CLI, exit 4), no override hint for non-overridable findings, SIGTERM mid-upload cleanup, root guard and file modes, global cap. Test temp dirs are removed when the test process exits.
 - client (end to end, real `tar`, `zstd` and an in-process server): round trip with symlinks, hard links and odd names, streaming under a 2 MB file-size limit, stale-resume scenario, a file changed during the archive, `--delete-local` checks, override flow, symlink / `/` / `$HOME` roots, malicious `manifest.root`, a crafted archive that differs from its manifest, a corrupted stored archive, the admin delete route.
 
 Tests that need GNU tar and zstd skip themselves when they are missing.
@@ -233,3 +243,5 @@ Tests that need GNU tar and zstd skip themselves when they are missing.
 - No `retentionDays` auto-delete: deleting data on a timer is an owner decision (admin `DELETE` exists for manual cleanup).
 - Per-agent keys (needed to prove `X-Agent-Name`).
 - bsdtar (macOS default `tar`) is not supported; use GNU tar.
+- CodeQL flags `lib/archive.js` (path expressions and request-parameter typing on ids that are already checked by strict regexes, and no rate limiting on the routes). Not required checks; to be tightened in a separate change.
+- A hard kill (SIGKILL) cannot run the signal cleanup; the reservation is pruned after `uploadTtlHours`.

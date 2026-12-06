@@ -12,7 +12,20 @@ const GB = 1024 ** 3;
 const CHUNK = 64 * 1024; // smallest allowed chunk keeps tests fast
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
-function tmpRoot() { return fs.mkdtempSync(path.join(os.tmpdir(), 'oc-archive-test-')); }
+// Every temp dir a test makes goes through mkTmp so it is removed when the test process exits.
+const tracked = new Set();
+function mkTmp(prefix = 'oc-archive-test-') {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tracked.add(d);
+  return d;
+}
+function cleanupTmp() {
+  for (const d of tracked) { try { fs.chmodSync(d, 0o700); } catch {} try { fs.rmSync(d, { recursive: true, force: true }); } catch {} }
+  tracked.clear();
+}
+process.on('exit', cleanupTmp);
+
+function tmpRoot() { return mkTmp('oc-archive-test-'); }
 
 function makeStore({ free = 500 * GB, quota = 10 * 1024 * 1024, brain = null, extra = {} } = {}) {
   const root = tmpRoot();
@@ -72,7 +85,7 @@ const FAKE_AGE = 'AGE-SECRET-' + 'KEY-1' + 'QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L'.re
 
 /** Create <tmp>/proj with the given files (string or Buffer bodies). Returns the folder path. */
 function folderWith(files, name = 'proj') {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-archive-src-'));
+  const dir = mkTmp('oc-archive-src-');
   const root = path.join(dir, name);
   fs.mkdirSync(root, { recursive: true });
   for (const [rel, body] of Object.entries(files)) {
@@ -83,4 +96,4 @@ function folderWith(files, name = 'proj') {
   return root;
 }
 
-module.exports = { GB, CHUNK, sha, tmpRoot, makeStore, manifestFor, fakeBrain, uploadAll, sink, appWith, FAKE_GH, FAKE_AWS, FAKE_KEY_BLOCK, FAKE_AGE, folderWith };
+module.exports = { GB, CHUNK, sha, mkTmp, tmpRoot, makeStore, manifestFor, fakeBrain, uploadAll, sink, appWith, FAKE_GH, FAKE_AWS, FAKE_KEY_BLOCK, FAKE_AGE, folderWith };

@@ -2770,7 +2770,7 @@ releases.registerReleasesRoutes(app, { tracker: releaseTracker });
 // Off unless config/archive.json (or OVERCLAW_ARCHIVE_CONFIG) exists. See docs/archive.md.
 let archiveStore = null;
 try {
-  archiveStore = archive.createArchiveStoreFromConfig({ brainStore });
+  archiveStore = archive.createArchiveStoreFromConfig({ brainStore, forbiddenRoots: [VAULT_PATH, OVERCLAW_DATA_DIR] });
   if (archiveStore) console.log('Brain Archive enabled');
 } catch (err) {
   console.warn('Brain Archive disabled: ' + err.message);

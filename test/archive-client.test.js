@@ -17,7 +17,7 @@ function run(args, envx) {
 }
 const C = require('../lib/archiveClient');
 const S = require('../lib/archiveScan');
-const { makeStore, appWith, sha, fakeBrain, FAKE_GH, FAKE_AWS, FAKE_KEY_BLOCK, folderWith } = require('./helpers/archive-fixtures');
+const { makeStore, appWith, sha, fakeBrain, FAKE_GH, FAKE_AWS, FAKE_KEY_BLOCK, folderWith, mkTmp } = require('./helpers/archive-fixtures');
 
 const haveTools = C.haveGnuTar() && C.haveCommand('zstd');
 const skip = !haveTools && 'GNU tar / zstd not installed';
@@ -44,7 +44,7 @@ function listTree(dir, rel = '') {
   return out;
 }
 
-const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+const tmp = (p) => mkTmp(p);
 
 // ── basics ────────────────────────────────────────────────────────────────
 
@@ -376,4 +376,122 @@ test('admin delete route removes the archive and its index note; agents cannot d
     assert.equal((await store.listRecords('alpha')).length, 0);
     assert.equal(fs.existsSync(path.join(store.cfg.root, 'alpha', rec.id + '.tar.zst')), false);
   } finally { srv.close(); }
+});
+
+// ── follow-ups: M1 (delete-local re-download), L2, L3 ─────────────────────
+
+const http = require('http');
+
+/** A tiny proxy in front of the test server that can corrupt downloads or slow chunk uploads. */
+function proxyTo(target, { corruptDownload = false, delayPutMs = 0 } = {}) {
+  const srv = http.createServer(async (req, res) => {
+   try {
+    const chunks = []; for await (const c of req) chunks.push(c);
+    const body = Buffer.concat(chunks);
+    if (delayPutMs && req.method === 'PUT' && /\/chunks\//.test(req.url)) await new Promise(r => setTimeout(r, delayPutMs));
+    const headers = { ...req.headers }; delete headers.host; delete headers.connection;
+    const up = await fetch(target + req.url, { method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : body });
+    let out = Buffer.from(await up.arrayBuffer());
+    if (corruptDownload && /\/download$/.test(req.url) && out.length > 40) { out = Buffer.from(out); out[Math.floor(out.length / 2)] ^= 0xff; }
+    const h = {}; up.headers.forEach((v, k) => { if (!['transfer-encoding', 'connection', 'content-length', 'content-encoding'].includes(k)) h[k] = v; });
+    h['content-length'] = String(out.length);
+    res.writeHead(up.status, h); res.end(out);
+   } catch { try { res.writeHead(502); res.end(); } catch {} }
+  });
+  return new Promise(resolve => srv.listen(0, '127.0.0.1', () => resolve({ srv, url: `http://127.0.0.1:${srv.address().port}` })));
+}
+
+test('M1: --delete-local re-downloads and verifies; a corrupted download keeps the folder (in process)', { skip }, async () => {
+  const e = await env();
+  try {
+    const src = folderWith({ 'a.txt': 'keep me', 'b/c.txt': 'and me' });
+    const flip = new C.ArchiveClient({ url: e.url, agent: 'alpha', token: KEY });
+    const realDownload = flip.download.bind(flip);
+    flip.download = async (id) => {
+      const res = await realDownload(id); const buf = Buffer.from(await res.arrayBuffer()); buf[Math.floor(buf.length / 2)] ^= 0xff;
+      return new Response(buf, { status: 200, headers: { 'x-archive-sha256': res.headers.get('x-archive-sha256'), 'content-length': String(buf.length) } });
+    };
+    const lines = [];
+    const res = await C.pushFolder({ folder: src, client: flip, log: (l) => lines.push(l), opts: { noGitleaks: true, deleteLocal: true } });
+    assert.equal(res.status, 'committed');
+    assert.equal(res.deleted, false);
+    assert.equal(res.deleteRefused, 'download-verify-failed');
+    assert.ok(fs.existsSync(path.join(src, 'a.txt')));
+    assert.ok(lines.some(l => /Re-downloading/.test(l)));
+    // a clean download deletes
+    const src2 = folderWith({ 'a.txt': 'ok' });
+    const ok = await C.pushFolder({ folder: src2, client: e.client, log: silent, opts: { noGitleaks: true, deleteLocal: true } });
+    assert.equal(ok.deleted, true);
+    assert.equal(fs.existsSync(src2), false);
+  } finally { e.close(); }
+});
+
+test('M1: CLI --delete-local exits 4 and keeps the folder when the download is corrupted', { skip }, async () => {
+  const e = await env();
+  const px = await proxyTo(e.url, { corruptDownload: true });
+  try {
+    const src = folderWith({ 'a.txt': 'keep me', 'deep/b.txt': 'and me' });
+    const keyFile = path.join(tmp('oc-key-'), 'key'); fs.writeFileSync(keyFile, KEY);
+    const cli = path.join(__dirname, '..', 'scripts', 'overclaw-archive');
+    const r = await run([cli, 'push', src, '--no-gitleaks', '--delete-local'], { OVERCLAW_URL: px.url, OVERCLAW_AGENT: 'alpha', OVERCLAW_TOKEN_FILE: keyFile });
+    assert.equal(r.status, 4, r.stderr);
+    assert.match(r.stderr, /failed verification/);
+    assert.ok(fs.existsSync(path.join(src, 'a.txt')) && fs.existsSync(path.join(src, 'deep', 'b.txt')));
+    assert.equal((await e.store.listRecords('alpha')).length, 1, 'the archive itself was committed');
+    assert.ok(!(r.stdout + r.stderr).includes(KEY));
+  } finally { px.srv.close(); e.close(); }
+});
+
+test('L2: no override hint or digest line for non-overridable findings; the hint stays for overridable ones', { skip }, async () => {
+  const e = await env();
+  try {
+    const pk = folderWith({ 'id.txt': `${FAKE_KEY_BLOCK}\nabc\n` });
+    const a = []; const rA = await C.pushFolder({ folder: pk, client: e.client, log: (l) => a.push(l), opts: { noGitleaks: true } });
+    assert.equal(rA.status, 'blocked');
+    const textA = a.join('\n');
+    assert.ok(!/--allow-secrets/.test(textA), textA);
+    assert.ok(!/Digest/.test(textA));
+    assert.match(textA, /can never be overridden/);
+    assert.match(textA, /private-key-block.*\(cannot be overridden\)/);
+
+    const ov = folderWith({ 'cfg.js': `k = "${FAKE_AWS}"\n` });
+    const b = []; const rB = await C.pushFolder({ folder: ov, client: e.client, log: (l) => b.push(l), opts: { noGitleaks: true } });
+    assert.equal(rB.status, 'blocked');
+    assert.match(b.join('\n'), /--allow-secrets [a-f0-9]{16}/);
+  } finally { e.close(); }
+});
+
+test('L3: SIGTERM mid-upload aborts the server reservation and removes the temp stage dir', { skip }, async () => {
+  const e = await env();
+  const px = await proxyTo(e.url, { delayPutMs: 150 });
+  try {
+    const big = crypto.randomBytes(3 * 1024 * 1024).toString('base64').replace(/(.{76})/g, '$1\n');
+    const src = folderWith({ 'big.txt': big });
+    const keyFile = path.join(tmp('oc-key-'), 'key'); fs.writeFileSync(keyFile, KEY);
+    const work = tmp('oc-work-');
+    const cli = path.join(__dirname, '..', 'scripts', 'overclaw-archive');
+    const p = spawn(process.execPath, [cli, 'push', src, '--no-gitleaks', '--max-scan-bytes', '50000000', '--work-dir', work], {
+      env: { ...process.env, OVERCLAW_URL: px.url, OVERCLAW_AGENT: 'alpha', OVERCLAW_TOKEN_FILE: keyFile },
+    });
+    let stderr = ''; p.stderr.on('data', d => { stderr += d; });
+    const closed = new Promise(resolve => p.on('close', (code, sig) => resolve({ code, sig })));
+    // wait until the upload exists on the server and at least one chunk has landed
+    let seen = false;
+    for (let i = 0; i < 200 && !seen; i++) {
+      await new Promise(r => setTimeout(r, 50));
+      const ups = await e.store.listUploads('alpha');
+      if (ups.length) seen = (await e.store.receivedChunks('alpha', ups[0].uploadId)).length >= 1;
+    }
+    assert.ok(seen, 'upload started: ' + stderr);
+    assert.ok(fs.readdirSync(work).some(n => n.startsWith('oc-archive-')), 'stage dir exists while pushing');
+    p.kill('SIGTERM');
+    const r = await closed;
+    assert.equal(r.code, 143, stderr);
+    assert.deepEqual(fs.readdirSync(work), [], 'stage dir removed');
+    assert.equal((await e.store.listUploads('alpha')).length, 0, 'server reservation aborted');
+    assert.equal((await e.store.usage('alpha')).pendingBytes, 0);
+    assert.equal((await e.store.listRecords('alpha')).length, 0, 'nothing committed');
+    assert.match(stderr, /Interrupted \(SIGTERM\)/);
+    assert.ok(fs.existsSync(path.join(src, 'big.txt')), 'source untouched');
+  } finally { px.srv.close(); e.close(); }
 });

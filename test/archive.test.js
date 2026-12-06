@@ -347,3 +347,103 @@ test('manifest: unsafe root names are refused', async () => {
     await assert.rejects(store.putManifest('alpha', up.uploadId, m, sha(m)), e => e.code === 'bad_manifest', JSON.stringify(root));
   }
 });
+
+// ── follow-ups: L4 root guard and modes, L5 global cap ────────────────────
+
+test('root guard: a root inside, equal to or containing the vault, repo or data dir is refused', () => {
+  const vault = tmpRoot(); const data = tmpRoot();
+  assert.throws(() => A.assertRootAllowed(path.join(vault, 'archive'), [vault]), /must not be inside/);
+  assert.throws(() => A.assertRootAllowed(vault, [vault]), /must not be inside/);
+  assert.throws(() => A.assertRootAllowed(path.dirname(vault), [vault]), /must not be inside/);
+  assert.throws(() => A.assertRootAllowed(path.join(data, 'x', 'y'), [vault, data]), /must not be inside/);
+  assert.doesNotThrow(() => A.assertRootAllowed(tmpRoot(), [vault, data]));
+  // a symlink into the vault does not slip through
+  const link = path.join(tmpRoot(), 'sneaky'); fs.symlinkSync(vault, link);
+  assert.throws(() => A.assertRootAllowed(link, [vault]), /must not be inside/);
+});
+
+test('root guard: the store, and createArchiveStoreFromConfig, refuse a root inside the repo; modes are 0700 and 0600', async () => {
+  const repo = path.resolve(__dirname, '..');
+  const cfgFile = path.join(tmpRoot(), 'archive.json');
+  fs.writeFileSync(cfgFile, JSON.stringify({ root: path.join(repo, 'archive-root-should-not-exist'), agents: { alpha: { quotaBytes: 1000000 } } }));
+  assert.throws(() => A.createArchiveStoreFromConfig({ file: cfgFile, logger: { warn() {}, log() {} } }), /must not be inside/);
+  assert.equal(fs.existsSync(path.join(repo, 'archive-root-should-not-exist')), false, 'nothing was created in the repo');
+
+  // an existing 0750 root is tightened
+  const loose = tmpRoot(); fs.chmodSync(loose, 0o750);
+  const cfg = A.parseConfig({ root: loose, chunkSize: CHUNK, minFreeBytes: 0, diskPaths: ['/'], agents: { alpha: { quotaBytes: 10 * 1024 * 1024 } } });
+  const store = new A.ArchiveStore(cfg, { freeBytes: () => 500 * GB, logger: { warn() {}, log() {} } });
+  assert.equal(fs.statSync(loose).mode & 0o777, 0o700);
+  const data = crypto.randomBytes(CHUNK + 5);
+  const up = await uploadAll(store, 'alpha', data);
+  const rec = await store.commit('alpha', up.uploadId);
+  for (const f of [`${rec.id}.tar.zst`, `${rec.id}.manifest.json`, `${rec.id}.record.json`]) {
+    assert.equal(fs.statSync(path.join(loose, 'alpha', f)).mode & 0o777, 0o600, f);
+  }
+  assert.equal(fs.statSync(path.join(loose, 'alpha')).mode & 0o077, 0, 'agent dir is private');
+});
+
+test('global cap: reserves across agents, refuses over the cap, is reported in usage, 0 means no cap', async () => {
+  const { store } = makeStore({ quota: 100 * CHUNK, extra: { globalQuotaBytes: CHUNK * 3 } });
+  const a = await store.initUpload('alpha', { name: 'p', maxBytes: CHUNK * 2 });
+  assert.equal(a.mode, 'stream');
+  await assert.rejects(store.initUpload('beta', { name: 'q', maxBytes: CHUNK * 2 }), e => e.code === 'global_quota_exceeded');
+  const u = await store.usage('alpha');
+  assert.equal(u.globalQuotaBytes, CHUNK * 3);
+  assert.equal(u.globalUsedBytes, CHUNK * 2);
+  await store.initUpload('beta', { name: 'q', maxBytes: CHUNK });
+  await store.abort('alpha', a.uploadId);
+  await store.initUpload('beta', { name: 'r', maxBytes: CHUNK * 2 });
+
+  const { store: free } = makeStore({ quota: 100 * CHUNK });
+  await free.initUpload('alpha', { name: 'p', maxBytes: CHUNK * 50 });
+  await free.initUpload('beta', { name: 'q', maxBytes: CHUNK * 50 });
+  assert.equal((await free.usage('alpha')).globalQuotaBytes, undefined);
+});
+
+test('mdCell: backslashes are escaped first so they cannot undo a later pipe escape', () => {
+  assert.equal(A.mdCell('a|b'), 'a\\|b');
+  assert.equal(A.mdCell('a\\b'), 'a\\\\b');
+  // input a, backslash, pipe, b  ->  a, \\, \\, \|, b
+  assert.equal(A.mdCell('a\\|b'), 'a\\\\\\|b');
+  assert.equal(A.mdCell('end\\'), 'end\\\\');
+  assert.ok(!A.mdCell('x\\`y[[z]]').includes('`'));
+  assert.ok(!A.mdCell('x\\`y[[z]]').includes('[['));
+});
+
+test('prototype agent names are not treated as configured and never get an undefined quota', async () => {
+  const { store } = makeStore(); // allowUnlistedAgents defaults false; only alpha and beta
+  assert.equal(Object.getPrototypeOf(store.cfg.agents), null);
+  assert.equal(Object.hasOwn(store.cfg.agents, 'constructor'), false);
+  // constructor is all lowercase, so it passes AGENT_RE and must be stopped by the map lookup.
+  assert.ok(A.AGENT_RE.test('constructor'));
+  assert.throws(() => store.agentConfig('constructor'), e => e.code === 'agent_not_configured' && e.status === 403);
+  await assert.rejects(store.initUpload('constructor', { name: 'p', maxBytes: 1000 }), e => e.code === 'agent_not_configured' && e.status === 403);
+  await assert.rejects(store.usage('constructor'), e => e.code === 'agent_not_configured');
+  // __proto__, toString and hasOwnProperty fail AGENT_RE (underscores or capitals) and are 400.
+  for (const name of ['__proto__', 'toString', 'hasOwnProperty']) {
+    assert.equal(A.AGENT_RE.test(name), false, name);
+    assert.throws(() => store.agentConfig(name), e => e.code === 'bad_agent' && e.status === 400, name);
+    await assert.rejects(store.initUpload(name, { name: 'p', maxBytes: 1000 }), e => e.code === 'bad_agent' && e.status === 400, name);
+  }
+  const srv = await appWith(store, (req) => ({ type: 'agent', name: req.headers['x-agent-name'] || 'constructor' }));
+  try {
+    const r = await fetch(`http://127.0.0.1:${srv.address().port}/api/brain/archive`, { headers: { 'X-Agent-Name': 'constructor' } });
+    assert.equal(r.status, 403);
+    const j = await r.json();
+    assert.equal(j.code, 'agent_not_configured');
+    assert.ok(!j.usage, 'no usage object with an undefined quota');
+    // The route lowercases the header, so toString / hasOwnProperty become
+    // ordinary unlisted names and get 403. __proto__ still fails AGENT_RE (400).
+    for (const name of ['toString', 'hasOwnProperty']) {
+      const r2 = await fetch(`http://127.0.0.1:${srv.address().port}/api/brain/archive`, { headers: { 'X-Agent-Name': name } });
+      assert.equal(r2.status, 403, name);
+      const j2 = await r2.json();
+      assert.equal(j2.code, 'agent_not_configured', name);
+      assert.ok(!j2.usage);
+    }
+    const r3 = await fetch(`http://127.0.0.1:${srv.address().port}/api/brain/archive`, { headers: { 'X-Agent-Name': '__proto__' } });
+    assert.equal(r3.status, 400);
+    assert.equal((await r3.json()).code, 'bad_agent');
+  } finally { srv.close(); }
+});

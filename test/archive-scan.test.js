@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const S = require('../lib/archiveScan');
-const { FAKE_GH, FAKE_AWS, FAKE_KEY_BLOCK, FAKE_AGE, folderWith } = require('./helpers/archive-fixtures');
+const { FAKE_GH, FAKE_AWS, FAKE_KEY_BLOCK, FAKE_AGE, folderWith, mkTmp } = require('./helpers/archive-fixtures');
 
 const bundledGitleaks = '/workspace/tools/gitleaks/gitleaks';
 if (!process.env.OVERCLAW_GITLEAKS && fs.existsSync(bundledGitleaks)) process.env.OVERCLAW_GITLEAKS = bundledGitleaks;
@@ -133,7 +133,7 @@ test('gitleaks: a .gitleaks.toml, .gitleaksignore and GITLEAKS_CONFIG inside or 
     '.gitleaks.toml': permissive,
     '.gitleaksignore': 'a.js:github-pat:1\na.js:generic-api-key:1\n',
   });
-  const envCfg = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'oc-glcfg-')), 'evil.toml');
+  const envCfg = path.join(mkTmp('oc-glcfg-'), 'evil.toml');
   fs.writeFileSync(envCfg, permissive);
   const saved = process.env.GITLEAKS_CONFIG; process.env.GITLEAKS_CONFIG = envCfg;
   try {
@@ -174,7 +174,7 @@ test('.git history: scanned with gitleaks when present, otherwise an unscanned:g
 
 function gitleaksJson(args, cwd) {
   const bin = S.gitleaksBin();
-  const report = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'oc-glrep-')), 'report.json');
+  const report = path.join(mkTmp('oc-glrep-'), 'report.json');
   const r = spawnSync(bin, [...args, '--no-banner', '--redact', '--exit-code', '0', '--report-format', 'json', '--report-path', report], { cwd, encoding: 'utf8' });
   try { return JSON.parse(fs.readFileSync(report, 'utf8') || '[]') || []; } catch { return []; }
 }
@@ -247,7 +247,7 @@ test('gitleaks: a failing mount stub first on PATH cannot hide a finding', { ski
   const hits = gitleaksJson(['dir', root]);
   assert.ok(hits.length);
   fs.writeFileSync(path.join(root, '.gitleaksignore'), hits[0].Fingerprint + '\n');
-  const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-mount-stub-'));
+  const stubDir = mkTmp('oc-mount-stub-');
   fs.writeFileSync(path.join(stubDir, 'mount'), '#!/bin/sh\necho "stub mount must not be used" >&2; exit 1\n', { mode: 0o755 });
   const saved = process.env.PATH;
   process.env.PATH = stubDir + path.delimiter + (saved || '');
@@ -267,7 +267,7 @@ test('gitleaks: a mount that exits 0 without hiding is caught by the verificatio
   const hits = gitleaksJson(['dir', root]);
   assert.ok(hits.length);
   fs.writeFileSync(path.join(root, '.gitleaksignore'), hits[0].Fingerprint + '\n');
-  const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-mount-noop-'));
+  const stubDir = mkTmp('oc-mount-noop-');
   const stub = path.join(stubDir, 'mount');
   fs.writeFileSync(stub, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   const saved = process.env.OVERCLAW_MOUNT;
