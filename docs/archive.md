@@ -182,8 +182,8 @@ That is not enough on its own. In current gitleaks (verified 8.30.1), `Detector(
 
 When either file is present anywhere in the tree it is flagged by name (`name:gitleaks-config`). Then:
 
-- **Preferred, no folder copy:** on Linux, gitleaks is started inside `unshare --user --map-root-user --mount`, and an empty file (or OverClaw's own config) is bind-mounted over every `.gitleaksignore` and `.gitleaks.toml`. Peak extra disk use is a few kilobytes. The original files are not renamed or rewritten; this is tested with a fingerprint taken from a real gitleaks report.
-- **Fallback:** if that isolation is not available (macOS, no `unshare`, a symlink at that name) we do not stage a copy of the folder. The push is blocked with a non-overridable `unscanned:gitleaks-ignore` finding. We still run gitleaks only when isolation succeeded; otherwise its result cannot be trusted.
+- **Preferred, no folder copy:** on Linux, gitleaks is started inside `unshare --user --map-root-user --mount`, and an overlay (a nonce file, or OverClaw's own config) is bind-mounted over every `.gitleaksignore` and `.gitleaks.toml`. `unshare` and `mount` are resolved to `/usr/bin` or `/bin` at startup and never taken from `PATH`. The script runs under `set -eu`, `lstat`s each hide path and requires a regular file (not a symlink), exits with a distinct code if any `mount --bind` fails, and `cmp`s the path against the overlay before gitleaks starts. A success marker is written only after those checks. Peak extra disk use is a few kilobytes. The original files are not renamed or rewritten; this is tested with a fingerprint taken from a real gitleaks report.
+- **Fallback:** if isolation is not available (macOS, no `unshare`, a symlink at that name) or the isolated run does not fully succeed (non-zero exit, a signal, or a missing success marker), we do not stage a copy of the folder and we do not trust the gitleaks result. The push is blocked with a non-overridable `unscanned:gitleaks-ignore` finding.
 
 Inline `gitleaks:allow` comments are still honoured by gitleaks itself; the built-in scanner has its own rules that ignore them.
 

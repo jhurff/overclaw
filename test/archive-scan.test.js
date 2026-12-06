@@ -241,3 +241,50 @@ test('gitleaks: when isolation is unavailable, a fingerprinted .gitleaksignore i
     else process.env.OVERCLAW_GITLEAKS_NO_ISOLATE = saved;
   }
 });
+
+test('gitleaks: a failing mount stub first on PATH cannot hide a finding', { skip: !hasGitleaks && 'gitleaks not installed' }, async () => {
+  const root = folderWith({ 'key.txt': `hold = "${FAKE_AGE}"\n` });
+  const hits = gitleaksJson(['dir', root]);
+  assert.ok(hits.length);
+  fs.writeFileSync(path.join(root, '.gitleaksignore'), hits[0].Fingerprint + '\n');
+  const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-mount-stub-'));
+  fs.writeFileSync(path.join(stubDir, 'mount'), '#!/bin/sh\necho "stub mount must not be used" >&2; exit 1\n', { mode: 0o755 });
+  const saved = process.env.PATH;
+  process.env.PATH = stubDir + path.delimiter + (saved || '');
+  try {
+    const r = await S.inventory(root, { useGitleaks: true });
+    const hasSecret = r.findings.some(f => /age-secret-key/.test(f.rule));
+    const fatal = r.findings.some(f => f.rule === 'unscanned:gitleaks-ignore');
+    assert.ok(hasSecret || fatal, 'the unsafe outcome is a hidden secret with only an overridable name finding; findings=' + r.findings.map(f => f.rule + ':' + f.file).join(','));
+    assert.ok(hasSecret, 'mount and unshare are resolved by absolute path, so a PATH stub does not run');
+    assert.ok(!fatal);
+    assert.equal(fs.readFileSync(path.join(root, '.gitleaksignore'), 'utf8'), hits[0].Fingerprint + '\n');
+  } finally { process.env.PATH = saved; }
+});
+
+test('gitleaks: a mount that exits 0 without hiding is caught by the verification and is a non-overridable block', { skip: !hasGitleaks && 'gitleaks not installed' }, async () => {
+  const root = folderWith({ 'key.txt': `hold = "${FAKE_AGE}"\n` });
+  const hits = gitleaksJson(['dir', root]);
+  assert.ok(hits.length);
+  fs.writeFileSync(path.join(root, '.gitleaksignore'), hits[0].Fingerprint + '\n');
+  const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-mount-noop-'));
+  const stub = path.join(stubDir, 'mount');
+  fs.writeFileSync(stub, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const saved = process.env.OVERCLAW_MOUNT;
+  process.env.OVERCLAW_MOUNT = stub;
+  try {
+    const r = await S.inventory(root, { useGitleaks: true });
+    assert.ok(r.findings.some(f => f.rule === 'unscanned:gitleaks-ignore' && f.file === '.gitleaksignore'),
+      'findings=' + r.findings.map(f => f.rule + ':' + f.file).join(','));
+    const blocked = S.checkOverride(r.findings, { digest: S.findingsDigest(r.findings), reason: 'I looked at the findings' });
+    assert.equal(blocked.ok, false);
+    assert.match(blocked.error, /never be overridden/);
+    // the secret must not be treated as absent-and-overridable
+    const hasSecret = r.findings.some(f => /age-secret-key/.test(f.rule));
+    assert.ok(!hasSecret || blocked.ok === false);
+    assert.equal(fs.readFileSync(path.join(root, '.gitleaksignore'), 'utf8'), hits[0].Fingerprint + '\n');
+  } finally {
+    if (saved === undefined) delete process.env.OVERCLAW_MOUNT;
+    else process.env.OVERCLAW_MOUNT = saved;
+  }
+});
