@@ -17,7 +17,7 @@ const REGISTRY = {
     services: [
       { id: 'web', name: 'web', role: 'Web', cloudRun: { project: 'acme-prod', region: 'us-central1', service: 'web-acme-prod' } },
       { id: 'api', name: 'api', cloudRun: { project: 'acme-prod', region: 'us-central1', service: 'api-acme-prod' },
-        probe: { url: 'https://api.example.com/', revisionPath: 'debug.revision', versionPath: 'version' } },
+        probe: { url: 'https://probe-host/', revisionPath: 'debug.revision', versionPath: 'version' } },
     ],
   }],
 };
