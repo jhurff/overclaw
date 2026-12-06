@@ -1,0 +1,11 @@
+{
+  "_readme": "Agent-side config for overclaw-archive --remote. Save as ~/.config/overclaw/archive-remote.json (mode 0600) or point OVERCLAW_ARCHIVE_REMOTE_CONFIG at it. The public keys come from `overclaw-archive keygen` on the OverClaw host. See docs/archive-remote.md.",
+  "provider": "gcs",
+  "bucket": "overclaw-archive-inbox",
+  "credentialFile": "~/.config/overclaw/archive-pilot-sa.json",
+  "agent": "example-agent",
+  "hostAgeRecipient": "age1...host-age-public-key...",
+  "receiptPublicKey": "<base64 Ed25519 public key from keygen>",
+  "pollSeconds": 10,
+  "receiptTimeoutSeconds": 1800
+}

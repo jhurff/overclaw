@@ -17,5 +17,18 @@
     "enabled": true,
     "dirTemplate": "Archive/{Agent}",
     "largestItems": 10
+  },
+  "remote": {
+    "enabled": false,
+    "provider": "gcs",
+    "bucket": "overclaw-archive-inbox",
+    "credentialFile": "/home/<service-user>/.config/overclaw/archive-ingest.json",
+    "ageKeyFile": "/home/<service-user>/.config/overclaw/archive-age.key",
+    "receiptKeyFile": "/home/<service-user>/.config/overclaw/archive-receipt.key",
+    "pilotAgent": "example-agent",
+    "pollSeconds": 60,
+    "ticketTtlMinutes": 120,
+    "maxUncompressedBytes": 536870912000,
+    "requireGitleaks": true
   }
 }

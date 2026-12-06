@@ -108,6 +108,7 @@ async function restore(id, dest, flags) {
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const { flags, pos } = parseArgs(rest);
+  if (cmd === 'keygen' || flags.remote || process.env.OVERCLAW_ARCHIVE_REMOTE === '1') return require('../lib/archiveRemoteCli').main(cmd, pos, flags, { log });
   if (!cmd || cmd === 'help' || flags.help) { console.log(USAGE); return; }
   if (cmd === 'push') return push(pos[0], flags);
   if (cmd === 'list') return list(flags);
