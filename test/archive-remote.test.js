@@ -151,7 +151,7 @@ test('push: happy path commits through the store, signed receipt, inbox cleaned,
   const body = await receiptOf(t, res.uploadId);
   assert.strictEqual(body.status, 'committed'); assert.strictEqual(body.archiveId, res.id);
   assert.ok(/^[a-f0-9]{64}$/.test(body.manifestSha256), 'receipt includes manifestSha256');
-  assert.strictEqual(body.objectKey, R.P.receipt('alpha', res.uploadId));
+  assert.strictEqual(body.objectKey, R.P.complete('alpha', res.uploadId));
   assert.ok(fs.existsSync(dir), 'folder kept without --delete-local');
   // prefix isolation: the pilot cannot read another agent, list, delete or write a receipt
   await assert.rejects(t.pilot.getBuffer('receipts/beta/x.json'), e => e.code === 'forbidden');
@@ -253,17 +253,67 @@ test('host re-scan: a private key under node_modules/ or .cache/ is still reject
   }
 });
 
-test('push --delete-local still works when the folder has a default-excluded directory', { skip }, async () => {
+test('push --delete-local refuses when a default-excluded directory is present unless --delete-excluded is passed', { skip }, async () => {
   const t = setup();
   const { dir } = makeFolder({ 'a.txt': 'keep\n', 'node_modules/pkg/index.js': 'module.exports = 1;\n' });
   const res = await R.pushRemote({ folder: dir, cfg: t.clientCfg, objects: t.pilot, opts: opts({ deleteLocal: true }), sleep: t.tick });
   assert.strictEqual(res.status, 'committed');
-  assert.strictEqual(res.deleted, true, res.deleteRefused || 'should delete even with node_modules present');
-  assert.ok(!fs.existsSync(dir));
+  assert.strictEqual(res.deleted, false);
+  assert.strictEqual(res.deleteRefused, 'excluded-paths-present');
+  assert.ok(res.excludedPaths.includes('node_modules'));
+  assert.ok(fs.existsSync(path.join(dir, 'a.txt')));
+  assert.ok(fs.existsSync(path.join(dir, 'node_modules/pkg/index.js')));
   const rec = await t.store.getRecord('alpha', res.id);
   const man = JSON.parse(fs.readFileSync(path.join(t.root, 'alpha', rec.id + '.manifest.json'), 'utf8'));
   assert.ok(!man.files.some(f => String(f.path).includes('node_modules')));
   assert.ok(man.excludes && man.excludes.patterns.includes('node_modules'));
+
+  const { dir: dir2 } = makeFolder({ 'a.txt': 'keep\n', 'node_modules/pkg/index.js': 'module.exports = 1;\n' });
+  const res2 = await R.pushRemote({ folder: dir2, cfg: t.clientCfg, objects: t.pilot, opts: opts({ deleteLocal: true, deleteExcluded: true }), sleep: t.tick });
+  assert.strictEqual(res2.status, 'committed');
+  assert.strictEqual(res2.deleted, true);
+  assert.ok(!fs.existsSync(dir2));
+});
+
+function pilotWithTwistedReceipt(t, twist) {
+  return new Proxy(t.pilot, {
+    get(target, prop, receiver) {
+      const v = Reflect.get(target, prop, receiver);
+      if (prop !== 'getBuffer' || typeof v !== 'function') return typeof v === 'function' ? v.bind(target) : v;
+      return async (key, opts) => {
+        const got = await target.getBuffer(key, opts);
+        if (!String(key).startsWith('receipts/')) return got;
+        const doc = JSON.parse(got.body.toString());
+        if (!doc.body || doc.body.status !== 'committed') return got;
+        const signed = R.signDoc(twist(doc.body), t.privateKey);
+        return { ...got, body: Buffer.from(JSON.stringify(signed)) };
+      };
+    },
+  });
+}
+
+test('client rejects a host-signed receipt whose objectKey does not match the uploaded inbox object', { skip }, async () => {
+  const t = setup();
+  const { dir } = makeFolder({ 'a.txt': 'hello\n' });
+  const objects = pilotWithTwistedReceipt(t, (body) => ({ ...body, objectKey: R.P.receipt(body.agent, body.uploadId) }));
+  await assert.rejects(
+    R.pushRemote({ folder: dir, cfg: t.clientCfg, objects, opts: opts(), sleep: t.tick }),
+    /does not match what this push uploaded/,
+  );
+  assert.ok(fs.existsSync(path.join(dir, 'a.txt')), 'folder kept on objectKey mismatch');
+  const recs = await t.store.listRecords('alpha');
+  assert.strictEqual(recs.length, 1, 'host already committed; only the local folder is kept');
+});
+
+test('client rejects a host-signed receipt whose manifestSha256 does not match what was uploaded', { skip }, async () => {
+  const t = setup();
+  const { dir } = makeFolder({ 'a.txt': 'hello\n' });
+  const objects = pilotWithTwistedReceipt(t, (body) => ({ ...body, manifestSha256: 'ab'.repeat(32) }));
+  await assert.rejects(
+    R.pushRemote({ folder: dir, cfg: t.clientCfg, objects, opts: opts(), sleep: t.tick }),
+    /does not match what this push uploaded/,
+  );
+  assert.ok(fs.existsSync(path.join(dir, 'a.txt')), 'folder kept on manifestSha256 mismatch');
 });
 
 test('host re-scan fails closed when gitleaks is required but unavailable', { skip }, async () => {
