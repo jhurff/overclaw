@@ -18,7 +18,10 @@ const USAGE = `usage:
       Streams the folder (tar | zstd -> chunked upload). Nothing is staged on disk.
       --delete-local            delete <folder> only after the server confirms the sha256, a fresh re-download
                                 verifies (sha256, zstd decode, tar listing vs manifest) AND the folder still
-                                matches what was archived (full re-hash). Otherwise exit 4, folder kept
+                                matches what was archived (full re-hash). Refuses (exit 4, folder kept) if any
+                                excluded paths still exist (node_modules, build, dist, out, ...); pass
+                                --delete-excluded to remove those too. Otherwise exit 4, folder kept
+      --delete-excluded         with --delete-local, also delete excluded paths that were never archived
       --dry-run                 scan and build the manifest only; upload nothing
       --allow-secrets <digest>  upload despite scan findings. <digest> is printed when the push is
                                 blocked and must match the current findings
@@ -74,7 +77,7 @@ async function push(folder, flags) {
   const res = await C.pushFolder({
     folder, client: dry ? null : client(flags), log,
     opts: {
-      handleSignals: true, dryRun: dry, deleteLocal: !!flags['delete-local'], noGitleaks: !!flags['no-gitleaks'], level: flags.level, workDir: flags['work-dir'],
+      handleSignals: true, dryRun: dry, deleteLocal: !!flags['delete-local'], deleteExcluded: !!flags['delete-excluded'], noGitleaks: !!flags['no-gitleaks'], level: flags.level, workDir: flags['work-dir'],
       allowSecrets: flags['allow-secrets'] === true ? 'invalid' : flags['allow-secrets'], allowReason: flags['allow-reason'],
       maxScanBytes: flags['max-scan-bytes'] ? Number(flags['max-scan-bytes']) : undefined,
       exclude: flags.exclude, noDefaultExcludes: !!flags['no-default-excludes'],

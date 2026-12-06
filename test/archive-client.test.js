@@ -233,6 +233,58 @@ test('--delete-local is not honoured when the server refuses (low disk): the fol
   } finally { e.close(); }
 });
 
+test('--delete-local refuses when excluded paths still exist unless --delete-excluded is passed', { skip }, async () => {
+  const e = await env();
+  try {
+    const src = folderWith({ 'keep.txt': 'archived', 'node_modules/pkg/index.js': 'not archived' });
+    const logs = [];
+    const res = await C.pushFolder({
+      folder: src, client: e.client, log: (l) => logs.push(String(l)),
+      opts: { noGitleaks: true, deleteLocal: true },
+    });
+    assert.equal(res.status, 'committed');
+    assert.equal(res.deleted, false);
+    assert.equal(res.deleteRefused, 'excluded-paths-present');
+    assert.ok(res.excludedPaths.includes('node_modules'));
+    assert.ok(fs.existsSync(path.join(src, 'keep.txt')));
+    assert.ok(fs.existsSync(path.join(src, 'node_modules/pkg/index.js')));
+    assert.match(logs.join('\n'), /--delete-excluded/);
+
+    const src2 = folderWith({ 'keep.txt': 'archived', 'node_modules/pkg/index.js': 'not archived', 'build/out.js': 'also not' });
+    const res2 = await C.pushFolder({
+      folder: src2, client: e.client, log: silent,
+      opts: { noGitleaks: true, deleteLocal: true, deleteExcluded: true },
+    });
+    assert.equal(res2.status, 'committed');
+    assert.equal(res2.deleted, true);
+    assert.equal(fs.existsSync(src2), false);
+  } finally { e.close(); }
+});
+
+test('CLI --delete-local exits 4 and keeps the folder when excluded paths exist', { skip }, async () => {
+  const e = await env();
+  const cli = path.join(__dirname, '..', 'scripts', 'overclaw-archive');
+  const keyFile = path.join(tmp('oc-key-'), 'key');
+  fs.writeFileSync(keyFile, KEY);
+  try {
+    const src = folderWith({ 'keep.txt': 'archived', 'dist/bundle.js': 'not archived' });
+    const r = await run([cli, 'push', src, '--no-gitleaks', '--delete-local'], {
+      OVERCLAW_URL: e.url, OVERCLAW_AGENT: 'alpha', OVERCLAW_TOKEN_FILE: keyFile,
+    });
+    assert.equal(r.status, 4, r.stderr);
+    assert.match(r.stderr, /excluded path/);
+    assert.ok(fs.existsSync(path.join(src, 'keep.txt')));
+    assert.ok(fs.existsSync(path.join(src, 'dist/bundle.js')));
+
+    const src2 = folderWith({ 'keep.txt': 'archived', 'dist/bundle.js': 'not archived' });
+    const r2 = await run([cli, 'push', src2, '--no-gitleaks', '--delete-local', '--delete-excluded'], {
+      OVERCLAW_URL: e.url, OVERCLAW_AGENT: 'alpha', OVERCLAW_TOKEN_FILE: keyFile,
+    });
+    assert.equal(r2.status, 0, r2.stderr);
+    assert.equal(fs.existsSync(src2), false);
+  } finally { e.close(); }
+});
+
 // ── scan gate and override ────────────────────────────────────────────────
 
 test('scan gate: findings block with a digest; override needs that digest and a reason; both land in the note; private keys never override', { skip }, async () => {
@@ -614,11 +666,13 @@ async function withTar(bin, fn) {
   }
 }
 
-test('OVERCLAW_TAR must be an absolute path to a regular file', () => {
+test('OVERCLAW_TAR must be an absolute path (symlink ok if it resolves to a regular executable)', () => {
   const prev = process.env.OVERCLAW_TAR;
-  const expectAbs = /absolute path to a regular/;
+  const expectAbs = /absolute path to a GNU tar or bsdtar/;
   try {
     process.env.OVERCLAW_TAR = 'bsdtar';
+    assert.throws(() => C.resolveTar(), expectAbs);
+    process.env.OVERCLAW_TAR = 'gtar';
     assert.throws(() => C.resolveTar(), expectAbs);
     process.env.OVERCLAW_TAR = './tar';
     assert.throws(() => C.resolveTar(), expectAbs);
@@ -630,13 +684,41 @@ test('OVERCLAW_TAR must be an absolute path to a regular file', () => {
     if (BSDTAR) {
       process.env.OVERCLAW_TAR = BSDTAR;
       assert.equal(C.resolveTar().flavor, 'bsd');
-      assert.equal(C.resolveTar().bin, BSDTAR);
+      assert.equal(C.resolveTar().bin, fs.realpathSync(BSDTAR));
     }
     if (GNUTAR) {
       process.env.OVERCLAW_TAR = GNUTAR;
       const t = C.resolveTar();
       assert.ok(t.flavor === 'gnu' || t.flavor === 'bsd', t.flavor);
+      assert.equal(t.bin, fs.realpathSync(GNUTAR));
     }
+  } finally {
+    if (prev === undefined) delete process.env.OVERCLAW_TAR;
+    else process.env.OVERCLAW_TAR = prev;
+  }
+});
+
+test('OVERCLAW_TAR follows a symlink when the resolved target is an absolute regular executable', () => {
+  const prev = process.env.OVERCLAW_TAR;
+  const target = GNUTAR || BSDTAR;
+  if (!target) return; // no system tar to point at; other OVERCLAW_TAR tests already cover refusal
+  const dir = tmp('oc-tar-link-');
+  const link = path.join(dir, 'gtar');
+  fs.symlinkSync(target, link);
+  try {
+    process.env.OVERCLAW_TAR = link;
+    const t = C.resolveTar();
+    assert.equal(t.bin, fs.realpathSync(target));
+    assert.ok(t.flavor === 'gnu' || t.flavor === 'bsd', t.flavor);
+    // dangling and directory links are refused
+    const dangling = path.join(dir, 'missing');
+    fs.symlinkSync(path.join(dir, 'no-such-bin'), dangling);
+    process.env.OVERCLAW_TAR = dangling;
+    assert.throws(() => C.resolveTar(), /absolute path to a GNU tar or bsdtar/);
+    const toDir = path.join(dir, 'to-dir');
+    fs.symlinkSync(dir, toDir);
+    process.env.OVERCLAW_TAR = toDir;
+    assert.throws(() => C.resolveTar(), /absolute path to a GNU tar or bsdtar/);
   } finally {
     if (prev === undefined) delete process.env.OVERCLAW_TAR;
     else process.env.OVERCLAW_TAR = prev;
