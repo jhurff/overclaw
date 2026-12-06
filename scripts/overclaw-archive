@@ -16,8 +16,9 @@ const C = require('../lib/archiveClient');
 const USAGE = `usage:
   overclaw-archive push <folder> [options]
       Streams the folder (tar | zstd -> chunked upload). Nothing is staged on disk.
-      --delete-local            delete <folder> after the server confirms the sha256 AND the folder
-                                still matches what was archived (full re-hash)
+      --delete-local            delete <folder> only after the server confirms the sha256, a fresh re-download
+                                verifies (sha256, zstd decode, tar listing vs manifest) AND the folder still
+                                matches what was archived (full re-hash). Otherwise exit 4, folder kept
       --dry-run                 scan and build the manifest only; upload nothing
       --allow-secrets <digest>  upload despite scan findings. <digest> is printed when the push is
                                 blocked and must match the current findings
@@ -66,7 +67,7 @@ async function push(folder, flags) {
   const res = await C.pushFolder({
     folder, client: dry ? null : client(flags), log,
     opts: {
-      dryRun: dry, deleteLocal: !!flags['delete-local'], noGitleaks: !!flags['no-gitleaks'], level: flags.level, workDir: flags['work-dir'],
+      handleSignals: true, dryRun: dry, deleteLocal: !!flags['delete-local'], noGitleaks: !!flags['no-gitleaks'], level: flags.level, workDir: flags['work-dir'],
       allowSecrets: flags['allow-secrets'] === true ? 'invalid' : flags['allow-secrets'], allowReason: flags['allow-reason'],
       maxScanBytes: flags['max-scan-bytes'] ? Number(flags['max-scan-bytes']) : undefined,
     },

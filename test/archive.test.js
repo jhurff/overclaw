@@ -347,3 +347,56 @@ test('manifest: unsafe root names are refused', async () => {
     await assert.rejects(store.putManifest('alpha', up.uploadId, m, sha(m)), e => e.code === 'bad_manifest', JSON.stringify(root));
   }
 });
+
+// ── follow-ups: L4 root guard and modes, L5 global cap ────────────────────
+
+test('root guard: a root inside, equal to or containing the vault, repo or data dir is refused', () => {
+  const vault = tmpRoot(); const data = tmpRoot();
+  assert.throws(() => A.assertRootAllowed(path.join(vault, 'archive'), [vault]), /must not be inside/);
+  assert.throws(() => A.assertRootAllowed(vault, [vault]), /must not be inside/);
+  assert.throws(() => A.assertRootAllowed(path.dirname(vault), [vault]), /must not be inside/);
+  assert.throws(() => A.assertRootAllowed(path.join(data, 'x', 'y'), [vault, data]), /must not be inside/);
+  assert.doesNotThrow(() => A.assertRootAllowed(tmpRoot(), [vault, data]));
+  // a symlink into the vault does not slip through
+  const link = path.join(tmpRoot(), 'sneaky'); fs.symlinkSync(vault, link);
+  assert.throws(() => A.assertRootAllowed(link, [vault]), /must not be inside/);
+});
+
+test('root guard: the store, and createArchiveStoreFromConfig, refuse a root inside the repo; modes are 0700 and 0600', async () => {
+  const repo = path.resolve(__dirname, '..');
+  const cfgFile = path.join(tmpRoot(), 'archive.json');
+  fs.writeFileSync(cfgFile, JSON.stringify({ root: path.join(repo, 'archive-root-should-not-exist'), agents: { alpha: { quotaBytes: 1000000 } } }));
+  assert.throws(() => A.createArchiveStoreFromConfig({ file: cfgFile, logger: { warn() {}, log() {} } }), /must not be inside/);
+  assert.equal(fs.existsSync(path.join(repo, 'archive-root-should-not-exist')), false, 'nothing was created in the repo');
+
+  // an existing 0750 root is tightened
+  const loose = tmpRoot(); fs.chmodSync(loose, 0o750);
+  const cfg = A.parseConfig({ root: loose, chunkSize: CHUNK, minFreeBytes: 0, diskPaths: ['/'], agents: { alpha: { quotaBytes: 10 * 1024 * 1024 } } });
+  const store = new A.ArchiveStore(cfg, { freeBytes: () => 500 * GB, logger: { warn() {}, log() {} } });
+  assert.equal(fs.statSync(loose).mode & 0o777, 0o700);
+  const data = crypto.randomBytes(CHUNK + 5);
+  const up = await uploadAll(store, 'alpha', data);
+  const rec = await store.commit('alpha', up.uploadId);
+  for (const f of [`${rec.id}.tar.zst`, `${rec.id}.manifest.json`, `${rec.id}.record.json`]) {
+    assert.equal(fs.statSync(path.join(loose, 'alpha', f)).mode & 0o777, 0o600, f);
+  }
+  assert.equal(fs.statSync(path.join(loose, 'alpha')).mode & 0o077, 0, 'agent dir is private');
+});
+
+test('global cap: reserves across agents, refuses over the cap, is reported in usage, 0 means no cap', async () => {
+  const { store } = makeStore({ quota: 100 * CHUNK, extra: { globalQuotaBytes: CHUNK * 3 } });
+  const a = await store.initUpload('alpha', { name: 'p', maxBytes: CHUNK * 2 });
+  assert.equal(a.mode, 'stream');
+  await assert.rejects(store.initUpload('beta', { name: 'q', maxBytes: CHUNK * 2 }), e => e.code === 'global_quota_exceeded');
+  const u = await store.usage('alpha');
+  assert.equal(u.globalQuotaBytes, CHUNK * 3);
+  assert.equal(u.globalUsedBytes, CHUNK * 2);
+  await store.initUpload('beta', { name: 'q', maxBytes: CHUNK });
+  await store.abort('alpha', a.uploadId);
+  await store.initUpload('beta', { name: 'r', maxBytes: CHUNK * 2 });
+
+  const { store: free } = makeStore({ quota: 100 * CHUNK });
+  await free.initUpload('alpha', { name: 'p', maxBytes: CHUNK * 50 });
+  await free.initUpload('beta', { name: 'q', maxBytes: CHUNK * 50 });
+  assert.equal((await free.usage('alpha')).globalQuotaBytes, undefined);
+});

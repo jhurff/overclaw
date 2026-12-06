@@ -5,6 +5,7 @@
   "minFreeBytes": 107374182400,
   "chunkSize": 8388608,
   "maxArchiveBytes": 214748364800,
+  "globalQuotaBytes": 0,
   "uploadTtlHours": 72,
   "allowUnlistedAgents": false,
   "defaultQuotaBytes": 0,
