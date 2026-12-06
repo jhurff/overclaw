@@ -14,8 +14,10 @@ agent host                                   OverClaw host
 overclaw-archive push <folder>
   1. resolve the root (realpath; refuse symlinks, /, $HOME)
   2. ONE walk of the folder: inventory + secret scan of exactly the files
-     that will be archived. Findings block the push (exit 3).
-  3. manifest.json built from that same walk (path, type, size, sha256)
+     that will be archived. Default and `--exclude` directories are skipped
+     (not archived, not scanned). Findings block the push (exit 3).
+  3. manifest.json built from that same walk (path, type, size, sha256, and
+     the exclusion list with per-pattern file and byte counts)
   4. POST .../uploads {maxBytes}                   -> quota + disk check; the server
                                                       reserves maxBytes (an upper bound)
   5. PUT  .../uploads/<id>/manifest
@@ -29,8 +31,10 @@ overclaw-archive push <folder>
                                                       <root>/<agent>/, index note written
   9. (--delete-local) only after: GET record (sha + size match), a FRESH re-download that
      is streamed (not stored): sha256 + size == record, zstd decode (zstd -t) ok, tar
-     listing == manifest, and a full re-hash of the folder == manifest. Any failure keeps
-     the folder and exits 4
+     listing == manifest, and a full re-hash of the folder == manifest. If any excluded
+     paths still exist (for example node_modules/, build/, dist/, out/), the folder is
+     kept and the command exits 4 unless --delete-excluded is also passed. Any other
+     failure also keeps the folder and exits 4
 ```
 
 The only local disk use is the small manifest and file list in `--work-dir` (default: system temp, mode 0700). Peak disk use on the agent host does not depend on folder size. A test runs a 14 MB push under `ulimit -f 2048` (no file may exceed 2 MB) to prove this.
@@ -131,21 +135,25 @@ Every commit writes a Brain note. File names, paths and host names are escaped (
 
 ## CLI: `scripts/overclaw-archive`
 
-Node 18+ with built-ins only, plus **GNU tar** and `zstd` on the PATH. On macOS install `gnu-tar` and set `OVERCLAW_TAR=gtar` (bsdtar is not supported). `gitleaks` is optional but recommended.
+Node 18+ with built-ins only, plus **GNU tar or bsdtar** and `zstd` on the PATH. The CLI prefers `OVERCLAW_TAR` (an absolute path; a symlink is followed and the resolved target must be a regular executable GNU tar or bsdtar binary), then `gtar`, then `tar` if it is GNU, then `bsdtar`. On macOS, GNU tar (`brew install gnu-tar`, `OVERCLAW_TAR=/opt/homebrew/bin/gtar`) is still preferred: that Homebrew path is usually a symlink and is accepted after it is resolved. The system `bsdtar` is a supported fallback. The bsdtar path packs hard links as regular files (GNU uses `--hard-dereference`) and passes `--no-xattrs`, `--no-acls` and `--no-fflags` when the binary accepts them, so the archive holds only what the scan saw. `gitleaks` is optional but recommended.
 
 ```
 export OVERCLAW_URL=https://<overclaw-host>
 export OVERCLAW_AGENT=<your agent name>          # sent as X-Agent-Name
 export OVERCLAW_TOKEN_FILE=<path to the existing agent key file>   # or OVERCLAW_TOKEN
 
-overclaw-archive push <folder> [--dry-run] [--delete-local]
+overclaw-archive push <folder> [--dry-run] [--delete-local] [--delete-excluded]
+                      [--exclude <glob>] [--no-default-excludes]
                       [--allow-secrets <digest> --allow-reason "<why>"]
                       [--no-gitleaks] [--max-scan-bytes <n>] [--work-dir <dir>] [--level 1-19]
 overclaw-archive list
 overclaw-archive restore <id> [dest] [--no-extract] [--force] [--no-verify-files]
 ```
 
-Exit codes: `0` ok, `1` error (restore failures are `1`), `2` usage, `3` push blocked by the scan, `4` pushed but `--delete-local` was refused (the folder is kept), `130` / `143` interrupted by SIGINT / SIGTERM.
+Exit codes: `0` ok, `1` error (restore failures are `1`), `2` usage, `3` push blocked by the scan, `4` pushed but `--delete-local` was refused (the folder is kept, including when excluded paths such as `node_modules/` are still present and `--delete-excluded` was not passed), `130` / `143` interrupted by SIGINT / SIGTERM.
+
+`--exclude <glob>` is repeatable. Default excludes (directory names at any depth): `node_modules`, `.next`, `out`, `dist`, `build`, `.cache`, `cache`, `.venv`. Turn them off with `--no-default-excludes`. Excluded paths are omitted from the archive and from the secret scan; the exclusion list and per-pattern file and byte counts are stored in the manifest and in the Brain index note. Patterns with `..` or an absolute path are refused, as are patterns that would exclude the archive root or `manifest.json`. A private key outside an excluded path still hard-blocks the push. A symlink whose path is not itself excluded is archived as a symlink, even if it points into an excluded directory.
+
 
 **Interrupts.** On SIGINT or SIGTERM a push stops `tar` and `zstd`, aborts its server-side upload (releasing the quota reservation) and removes its stage folder before exiting. Nothing is committed. A hard kill (SIGKILL, power loss) cannot run cleanup; the server prunes the reservation after `uploadTtlHours`.
 
@@ -234,7 +242,7 @@ Then point the CLI at `http://127.0.0.1:18355` with `OVERCLAW_AGENT=dev-agent` a
 - follow-ups: `--delete-local` re-download verification (corrupted download keeps the folder, in process and through the CLI, exit 4), no override hint for non-overridable findings, SIGTERM mid-upload cleanup, root guard and file modes, global cap. Test temp dirs are removed when the test process exits.
 - client (end to end, real `tar`, `zstd` and an in-process server): round trip with symlinks, hard links and odd names, streaming under a 2 MB file-size limit, stale-resume scenario, a file changed during the archive, `--delete-local` checks, override flow, symlink / `/` / `$HOME` roots, malicious `manifest.root`, a crafted archive that differs from its manifest, a corrupted stored archive, the admin delete route.
 
-Tests that need GNU tar and zstd skip themselves when they are missing.
+Tests that need tar and zstd skip themselves when they are missing. A bsdtar round-trip test runs when `bsdtar` is installed.
 
 ## Deferred / follow-ups
 
@@ -242,6 +250,6 @@ Tests that need GNU tar and zstd skip themselves when they are missing.
 - No server-side re-scan, no encryption at rest.
 - No `retentionDays` auto-delete: deleting data on a timer is an owner decision (admin `DELETE` exists for manual cleanup).
 - Per-agent keys (needed to prove `X-Agent-Name`).
-- bsdtar (macOS default `tar`) is not supported; use GNU tar.
+- (done) bsdtar is a supported fallback when GNU tar is not available.
 - CodeQL flags `lib/archive.js` (path expressions and request-parameter typing on ids that are already checked by strict regexes, and no rate limiting on the routes). Not required checks; to be tightened in a separate change.
 - A hard kill (SIGKILL) cannot run the signal cleanup; the reservation is pruned after `uploadTtlHours`.

@@ -18,11 +18,17 @@ const USAGE = `usage:
       Streams the folder (tar | zstd -> chunked upload). Nothing is staged on disk.
       --delete-local            delete <folder> only after the server confirms the sha256, a fresh re-download
                                 verifies (sha256, zstd decode, tar listing vs manifest) AND the folder still
-                                matches what was archived (full re-hash). Otherwise exit 4, folder kept
+                                matches what was archived (full re-hash). Refuses (exit 4, folder kept) if any
+                                excluded paths still exist (node_modules, build, dist, out, ...); pass
+                                --delete-excluded to remove those too. Otherwise exit 4, folder kept
+      --delete-excluded         with --delete-local, also delete excluded paths that were never archived
       --dry-run                 scan and build the manifest only; upload nothing
       --allow-secrets <digest>  upload despite scan findings. <digest> is printed when the push is
                                 blocked and must match the current findings
       --allow-reason "<text>"   required with --allow-secrets (10+ characters, stored in the index note)
+      --exclude <glob>          omit matching paths from the archive and from the scan (repeatable)
+      --no-default-excludes     do not apply the default directory excludes
+                                (node_modules, .next, out, dist, build, .cache, cache, .venv)
       --no-gitleaks             use the built-in scanner only
       --max-scan-bytes <n>      files above this are reported as unscanned:too-large (default 2097152)
       --work-dir <dir>          where the small manifest and file list go (default: system temp dir)
@@ -31,14 +37,18 @@ const USAGE = `usage:
   overclaw-archive restore <id> [dest] [--no-extract] [--force] [--no-verify-files]
 common: --url <base>  --agent <name>  (or OVERCLAW_URL / OVERCLAW_AGENT)
 key:    OVERCLAW_TOKEN_FILE=<path to the existing agent key> (or OVERCLAW_TOKEN)
-needs:  GNU tar and zstd on the PATH (gitleaks optional)`;
+needs:  GNU tar or bsdtar, and zstd, on the PATH (gitleaks optional)`;
 
 function parseArgs(argv) {
   const flags = {}; const pos = [];
   const withValue = new Set(['--url', '--agent', '--work-dir', '--level', '--allow-secrets', '--allow-reason', '--max-scan-bytes']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (withValue.has(a)) { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); flags[a.slice(2)] = argv[++i]; }
+    if (a === '--exclude') {
+      if (i + 1 >= argv.length) throw new Error('--exclude needs a value');
+      if (!Array.isArray(flags.exclude)) flags.exclude = [];
+      flags.exclude.push(argv[++i]);
+    } else if (withValue.has(a)) { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); flags[a.slice(2)] = argv[++i]; }
     else if (a.startsWith('--')) flags[a.slice(2)] = true;
     else pos.push(a);
   }
@@ -67,9 +77,10 @@ async function push(folder, flags) {
   const res = await C.pushFolder({
     folder, client: dry ? null : client(flags), log,
     opts: {
-      handleSignals: true, dryRun: dry, deleteLocal: !!flags['delete-local'], noGitleaks: !!flags['no-gitleaks'], level: flags.level, workDir: flags['work-dir'],
+      handleSignals: true, dryRun: dry, deleteLocal: !!flags['delete-local'], deleteExcluded: !!flags['delete-excluded'], noGitleaks: !!flags['no-gitleaks'], level: flags.level, workDir: flags['work-dir'],
       allowSecrets: flags['allow-secrets'] === true ? 'invalid' : flags['allow-secrets'], allowReason: flags['allow-reason'],
       maxScanBytes: flags['max-scan-bytes'] ? Number(flags['max-scan-bytes']) : undefined,
+      exclude: flags.exclude, noDefaultExcludes: !!flags['no-default-excludes'],
     },
   });
   if (res.status === 'blocked') { process.exitCode = 3; return; }
