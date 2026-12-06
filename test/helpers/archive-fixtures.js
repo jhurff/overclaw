@@ -68,6 +68,7 @@ function appWith(store, actorFor) {
 const FAKE_GH = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';
 const FAKE_AWS = 'AKIA' + 'ABCDEFGHIJKLMNOP';
 const FAKE_KEY_BLOCK = '-----BEGIN ' + 'OPENSSH PRIVATE KEY-----';
+const FAKE_AGE = 'AGE-SECRET-' + 'KEY-1' + 'QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L'.repeat(2).slice(0, 58);
 
 /** Create <tmp>/proj with the given files (string or Buffer bodies). Returns the folder path. */
 function folderWith(files, name = 'proj') {
@@ -82,4 +83,4 @@ function folderWith(files, name = 'proj') {
   return root;
 }
 
-module.exports = { GB, CHUNK, sha, tmpRoot, makeStore, manifestFor, fakeBrain, uploadAll, sink, appWith, FAKE_GH, FAKE_AWS, FAKE_KEY_BLOCK, folderWith };
+module.exports = { GB, CHUNK, sha, tmpRoot, makeStore, manifestFor, fakeBrain, uploadAll, sink, appWith, FAKE_GH, FAKE_AWS, FAKE_KEY_BLOCK, FAKE_AGE, folderWith };

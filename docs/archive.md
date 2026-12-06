@@ -158,7 +158,7 @@ Restore still downloads the whole file before extracting (see deferred items).
 
 `push` scans exactly the entries it will archive, in the same walk that builds the manifest. A finding **blocks** the push (exit 3) and prints the file, line, rule and a digest, never the matching text. The scan covers:
 
-- **Names** (`name:*`): `.env` and `*.env` (not `.env.example`), private key files, `*.pem *.key *.p12 *.pfx *.jks *.ppk *.kdbx *.ovpn`, cloud credential files, `kubeconfig` / `.kube/config`, service-account JSON, `.netrc .npmrc .pgpass .git-credentials`, `*.token`, `tokens.json`, `token.txt`, `secrets.*`, browser stores (`Cookies`, `Login Data`, `Local State`, `cookies.sqlite`, `logins.json`, `key4.db`), anything under `.ssh/` except `known_hosts`, `config` and `*.pub`, and Terraform state.
+- **Names** (`name:*`): `.env` and `*.env` (not `.env.example`), private key files, `*.pem *.key *.p12 *.pfx *.jks *.ppk *.kdbx *.ovpn`, cloud credential files, `kubeconfig` / `.kube/config`, service-account JSON, `.netrc .npmrc .pgpass .git-credentials`, `*.token`, `tokens.json`, `token.txt`, `secrets.*`, browser stores (`Cookies`, `Login Data`, `Local State`, `cookies.sqlite`, `logins.json`, `key4.db`), anything under `.ssh/` except `known_hosts`, `config` and `*.pub`, Terraform state, and `.gitleaksignore` / `.gitleaks.toml` anywhere in the tree (`name:gitleaks-config`).
 - **Contents**: private key blocks, cloud and SaaS API keys, tokens, JWTs, URLs with passwords and generic `password=` style assignments. Lines longer than 20,000 characters are scanned in overlapping windows. UTF-16 files (BOM or NUL-interleaved) are decoded and scanned.
 - **gitleaks** (when installed) over the folder, and over the history of every `.git` directory.
 - **Unscanned content** is a finding too, so nothing passes silently:
@@ -171,11 +171,21 @@ Restore still downloads the whole file before extracting (see deferred items).
 | `unscanned:unreadable` | file could not be opened or read | **no** |
 | `unscanned:special-file` | socket, device or FIFO | **no** |
 | `unscanned:changed-during-scan` | file changed while it was being read | **no** |
+| `unscanned:gitleaks-ignore` | a `.gitleaksignore` or `.gitleaks.toml` is present and gitleaks could not be isolated from it | **no** |
 | any `private-key*` rule | a private key block or key file | **no** |
 
 ### gitleaks isolation
 
-gitleaks runs with an explicit `--config` owned by OverClaw, an empty `--gitleaks-ignore-path`, an empty working directory and no `GITLEAKS_*` environment variables. A `.gitleaks.toml` or `.gitleaksignore` inside the folder (or `GITLEAKS_CONFIG`) therefore cannot suppress a finding; this is tested. Inline `gitleaks:allow` comments are still honoured by gitleaks itself; the built-in scanner has its own rules that ignore them.
+gitleaks runs with an explicit `--config` owned by OverClaw, an empty `--gitleaks-ignore-path`, an empty working directory and no `GITLEAKS_*` environment variables. The binary is `OVERCLAW_GITLEAKS` if set, otherwise `gitleaks` on `PATH`.
+
+That is not enough on its own. In current gitleaks (verified 8.30.1), `Detector()` still loads `<source>/.gitleaksignore` even when `--gitleaks-ignore-path` points elsewhere, so a fingerprint in that file can hide findings only gitleaks would catch, including git history. A `.gitleaks.toml` in the folder is already overridden by `--config`, but is treated the same way.
+
+When either file is present anywhere in the tree it is flagged by name (`name:gitleaks-config`). Then:
+
+- **Preferred, no folder copy:** on Linux, gitleaks is started inside `unshare --user --map-root-user --mount`, and an empty file (or OverClaw's own config) is bind-mounted over every `.gitleaksignore` and `.gitleaks.toml`. Peak extra disk use is a few kilobytes. The original files are not renamed or rewritten; this is tested with a fingerprint taken from a real gitleaks report.
+- **Fallback:** if that isolation is not available (macOS, no `unshare`, a symlink at that name) we do not stage a copy of the folder. The push is blocked with a non-overridable `unscanned:gitleaks-ignore` finding. We still run gitleaks only when isolation succeeded; otherwise its result cannot be trusted.
+
+Inline `gitleaks:allow` comments are still honoured by gitleaks itself; the built-in scanner has its own rules that ignore them.
 
 ### Overrides
 
@@ -210,7 +220,7 @@ Then point the CLI at `http://127.0.0.1:18355` with `OVERCLAW_AGENT=dev-agent` a
 `node --test test/archive.test.js test/archive-scan.test.js test/archive-tar.test.js test/archive-client.test.js`
 
 - server: chunk and sha validation, manifest and `root` checks, fixed and stream uploads, quota reservation, commit checks, index note escaping, low-disk refusal, restore integrity, route roles.
-- scan: name rules, `.ssh` allow list, long lines, UTF-16, big/binary/unreadable/special files, override rules, gitleaks config/ignore/env bypass attempts, `.git` history.
+- scan: name rules, `.ssh` allow list, long lines, UTF-16, big/binary/unreadable/special files, override rules, gitleaks config/ignore/env bypass attempts, a real gitleaks fingerprint in `.gitleaksignore`, `.git` history.
 - tar: the pure-JS tar reader, manifest comparison, safe-root and safe-path rules.
 - client (end to end, real `tar`, `zstd` and an in-process server): round trip with symlinks, hard links and odd names, streaming under a 2 MB file-size limit, stale-resume scenario, a file changed during the archive, `--delete-local` checks, override flow, symlink / `/` / `$HOME` roots, malicious `manifest.root`, a crafted archive that differs from its manifest, a corrupted stored archive, the admin delete route.
 

@@ -7,10 +7,13 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const S = require('../lib/archiveScan');
-const { FAKE_GH, FAKE_AWS, FAKE_KEY_BLOCK, folderWith } = require('./helpers/archive-fixtures');
+const { FAKE_GH, FAKE_AWS, FAKE_KEY_BLOCK, FAKE_AGE, folderWith } = require('./helpers/archive-fixtures');
+
+const bundledGitleaks = '/workspace/tools/gitleaks/gitleaks';
+if (!process.env.OVERCLAW_GITLEAKS && fs.existsSync(bundledGitleaks)) process.env.OVERCLAW_GITLEAKS = bundledGitleaks;
 
 const rules = (f) => f.map(x => x.rule).sort();
-const hasGitleaks = S.haveCommand('gitleaks', ['version']);
+const hasGitleaks = !!S.gitleaksBin();
 const hasGit = S.haveCommand('git');
 
 test('name rules: browser stores, kubeconfig, prod.env, tokens.json, token.txt and the older ones', () => {
@@ -30,6 +33,9 @@ test('name rules: browser stores, kubeconfig, prod.env, tokens.json, token.txt a
   assert.ok(hit('k/server.pem').includes('name:key-material'));
   assert.ok(hit('x/.ocb-token').includes('name:token-file'));
   assert.deepEqual(hit('src/index.js'), []);
+  assert.deepEqual(hit('.gitleaksignore'), ['name:gitleaks-config']);
+  assert.deepEqual(hit('sub/.gitleaks.toml'), ['name:gitleaks-config']);
+  assert.deepEqual(hit('notes/gitleaks.toml'), []);
 });
 
 test('name rules: .ssh allow list is exact (config yes, myconfig no)', () => {
@@ -116,6 +122,8 @@ test('override: needs the exact digest and a reason; never for private keys', ()
   assert.equal(S.checkOverride(pk2, { digest: S.findingsDigest(pk2), reason: 'a long enough reason' }).ok, false);
   const pk3 = [{ rule: 'name:private-key-file', file: 'id_rsa', line: 0 }];
   assert.equal(S.checkOverride(pk3, { digest: S.findingsDigest(pk3), reason: 'a long enough reason' }).ok, false);
+  const ign = [{ rule: 'unscanned:gitleaks-ignore', file: '.gitleaksignore', line: 0 }];
+  assert.equal(S.checkOverride(ign, { digest: S.findingsDigest(ign), reason: 'a long enough reason' }).ok, false);
 });
 
 test('gitleaks: a .gitleaks.toml, .gitleaksignore and GITLEAKS_CONFIG inside or around the folder cannot suppress findings', { skip: !hasGitleaks && 'gitleaks not installed' }, async () => {
@@ -161,5 +169,75 @@ test('.git history: scanned with gitleaks when present, otherwise an unscanned:g
     const withGl = await S.inventory(root, { useGitleaks: true });
     assert.ok(withGl.findings.some(f => f.rule.startsWith('gitleaks-history:') && f.file === 'app.js'), 'history scan found the removed key');
     assert.ok(!withGl.findings.some(f => f.rule === 'unscanned:git-history'));
+  }
+});
+
+function gitleaksJson(args, cwd) {
+  const bin = S.gitleaksBin();
+  const report = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'oc-glrep-')), 'report.json');
+  const r = spawnSync(bin, [...args, '--no-banner', '--redact', '--exit-code', '0', '--report-format', 'json', '--report-path', report], { cwd, encoding: 'utf8' });
+  try { return JSON.parse(fs.readFileSync(report, 'utf8') || '[]') || []; } catch { return []; }
+}
+
+test('gitleaks: a real .gitleaksignore fingerprint cannot hide a finding (working tree and git history)', { skip: !hasGitleaks && 'gitleaks not installed' }, async () => {
+  // age-secret-key is a gitleaks default rule the built-in scanner does not have, so a
+  // surviving finding can only have come from gitleaks itself.
+  const root = folderWith({ 'key.txt': `hold = "${FAKE_AGE}"\n`, 'readme.md': 'ok' });
+  const dirHits = gitleaksJson(['dir', root]);
+  assert.ok(dirHits.length, 'control: gitleaks finds the fixture key');
+  const dirFp = dirHits[0].Fingerprint;
+  assert.ok(dirFp && dirFp.includes('age-secret-key'), dirFp);
+
+  if (hasGit) {
+    const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: root, encoding: 'utf8' });
+    git('init', '-q'); git('add', '.'); git('commit', '-q', '-m', 'one');
+    fs.writeFileSync(path.join(root, 'key.txt'), 'hold = process.env.KEY;\n');
+    git('commit', '-q', '-am', 'remove the key');
+    const histHits = gitleaksJson(['git', root]);
+    assert.ok(histHits.some(i => /age-secret-key/.test(i.Fingerprint || '')), 'control: gitleaks git finds the removed key');
+    const fps = [dirFp, ...histHits.map(i => i.Fingerprint).filter(Boolean)];
+    fs.writeFileSync(path.join(root, '.gitleaksignore'), fps.join('\n') + '\n');
+    // naive gitleaks honours the real fingerprints (the bug Brad found)
+    assert.equal(gitleaksJson(['dir', root]).length, 0, 'control: a real fingerprint silences gitleaks dir');
+    assert.equal(gitleaksJson(['git', root]).filter(i => /age-secret-key/.test(i.Fingerprint || '')).length, 0, 'control: a real fingerprint silences gitleaks git');
+
+    const r = await S.inventory(root, { useGitleaks: true });
+    assert.ok(r.findings.some(f => f.rule === 'name:gitleaks-config' && f.file === '.gitleaksignore'));
+    if (S.canIsolateGitleaks()) {
+      assert.ok(r.findings.some(f => f.rule === 'gitleaks-history:age-secret-key' && f.file === 'key.txt'),
+        'history finding survives a fingerprinted .gitleaksignore; findings=' + r.findings.map(f => f.rule + ':' + f.file).join(','));
+      assert.ok(!r.findings.some(f => f.rule === 'unscanned:gitleaks-ignore'));
+    } else {
+      assert.ok(r.findings.some(f => f.rule === 'unscanned:gitleaks-ignore' && f.file === '.gitleaksignore'),
+        'without isolation the push is blocked; findings=' + r.findings.map(f => f.rule + ':' + f.file).join(','));
+    }
+    assert.equal(fs.readFileSync(path.join(root, '.gitleaksignore'), 'utf8').includes(dirFp), true, 'original ignore file is unchanged');
+  } else {
+    fs.writeFileSync(path.join(root, '.gitleaksignore'), dirFp + '\n');
+    assert.equal(gitleaksJson(['dir', root]).length, 0, 'control: a real fingerprint silences gitleaks dir');
+    const r = await S.inventory(root, { useGitleaks: true });
+    assert.ok(r.findings.some(f => f.rule === 'name:gitleaks-config' && f.file === '.gitleaksignore'));
+    assert.ok(r.findings.some(f => f.rule === 'gitleaks:age-secret-key' && f.file === 'key.txt'),
+      'working-tree finding survives; findings=' + r.findings.map(f => f.rule + ':' + f.file).join(','));
+  }
+});
+
+test('gitleaks: when isolation is unavailable, a fingerprinted .gitleaksignore is a non-overridable block', { skip: !hasGitleaks && 'gitleaks not installed' }, async () => {
+  const root = folderWith({ 'key.txt': `hold = "${FAKE_AGE}"\n` });
+  const hits = gitleaksJson(['dir', root]);
+  assert.ok(hits.length);
+  fs.writeFileSync(path.join(root, '.gitleaksignore'), hits[0].Fingerprint + '\n');
+  const saved = process.env.OVERCLAW_GITLEAKS_NO_ISOLATE;
+  process.env.OVERCLAW_GITLEAKS_NO_ISOLATE = '1';
+  try {
+    const r = await S.inventory(root, { useGitleaks: true });
+    assert.ok(r.findings.some(f => f.rule === 'unscanned:gitleaks-ignore' && f.file === '.gitleaksignore'));
+    assert.ok(r.findings.some(f => f.rule === 'name:gitleaks-config'));
+    const blocked = S.checkOverride(r.findings, { digest: S.findingsDigest(r.findings), reason: 'I looked at the findings' });
+    assert.equal(blocked.ok, false);
+    assert.match(blocked.error, /never be overridden|gitleaks-ignore/);
+  } finally {
+    if (saved === undefined) delete process.env.OVERCLAW_GITLEAKS_NO_ISOLATE;
+    else process.env.OVERCLAW_GITLEAKS_NO_ISOLATE = saved;
   }
 });
