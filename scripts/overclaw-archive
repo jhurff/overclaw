@@ -23,6 +23,9 @@ const USAGE = `usage:
       --allow-secrets <digest>  upload despite scan findings. <digest> is printed when the push is
                                 blocked and must match the current findings
       --allow-reason "<text>"   required with --allow-secrets (10+ characters, stored in the index note)
+      --exclude <glob>          omit matching paths from the archive and from the scan (repeatable)
+      --no-default-excludes     do not apply the default directory excludes
+                                (node_modules, .next, out, dist, build, .cache, cache, .venv)
       --no-gitleaks             use the built-in scanner only
       --max-scan-bytes <n>      files above this are reported as unscanned:too-large (default 2097152)
       --work-dir <dir>          where the small manifest and file list go (default: system temp dir)
@@ -31,14 +34,18 @@ const USAGE = `usage:
   overclaw-archive restore <id> [dest] [--no-extract] [--force] [--no-verify-files]
 common: --url <base>  --agent <name>  (or OVERCLAW_URL / OVERCLAW_AGENT)
 key:    OVERCLAW_TOKEN_FILE=<path to the existing agent key> (or OVERCLAW_TOKEN)
-needs:  GNU tar and zstd on the PATH (gitleaks optional)`;
+needs:  GNU tar or bsdtar, and zstd, on the PATH (gitleaks optional)`;
 
 function parseArgs(argv) {
   const flags = {}; const pos = [];
   const withValue = new Set(['--url', '--agent', '--work-dir', '--level', '--allow-secrets', '--allow-reason', '--max-scan-bytes']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (withValue.has(a)) { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); flags[a.slice(2)] = argv[++i]; }
+    if (a === '--exclude') {
+      if (i + 1 >= argv.length) throw new Error('--exclude needs a value');
+      if (!Array.isArray(flags.exclude)) flags.exclude = [];
+      flags.exclude.push(argv[++i]);
+    } else if (withValue.has(a)) { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); flags[a.slice(2)] = argv[++i]; }
     else if (a.startsWith('--')) flags[a.slice(2)] = true;
     else pos.push(a);
   }
@@ -70,6 +77,7 @@ async function push(folder, flags) {
       handleSignals: true, dryRun: dry, deleteLocal: !!flags['delete-local'], noGitleaks: !!flags['no-gitleaks'], level: flags.level, workDir: flags['work-dir'],
       allowSecrets: flags['allow-secrets'] === true ? 'invalid' : flags['allow-secrets'], allowReason: flags['allow-reason'],
       maxScanBytes: flags['max-scan-bytes'] ? Number(flags['max-scan-bytes']) : undefined,
+      exclude: flags.exclude, noDefaultExcludes: !!flags['no-default-excludes'],
     },
   });
   if (res.status === 'blocked') { process.exitCode = 3; return; }

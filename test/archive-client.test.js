@@ -495,3 +495,138 @@ test('L3: SIGTERM mid-upload aborts the server reservation and removes the temp 
     assert.ok(fs.existsSync(path.join(src, 'big.txt')), 'source untouched');
   } finally { px.srv.close(); e.close(); }
 });
+
+// ── excludes and bsdtar ──────────────────────────────────────────────────
+
+const haveBsdTar = C.haveCommand('zstd') && (() => {
+  try {
+    const r = spawnSync('bsdtar', ['--version'], { encoding: 'utf8' });
+    return r.status === 0 && /bsdtar|libarchive/i.test(r.stdout + r.stderr);
+  } catch { return false; }
+})();
+const skipTar = !(C.haveTar() && C.haveCommand('zstd')) && 'tar / zstd not installed';
+const skipBsd = !haveBsdTar && 'bsdtar / zstd not installed';
+
+test('push: default excludes omit node_modules and .next; the manifest records the list and counts', { skip: skipTar }, async () => {
+  const brain = fakeBrain();
+  const e = await env({ brain });
+  try {
+    const src = folderWith({
+      'ok.txt': 'hello',
+      'node_modules/pkg/index.js': 'module.exports = 1;\n',
+      'node_modules/pkg/secret.pem': `${FAKE_KEY_BLOCK}\nhidden\n`,
+      '.next/cache/built.js': 'built',
+    });
+    const res = await C.pushFolder({ folder: src, client: e.client, log: silent, opts: { noGitleaks: true } });
+    assert.equal(res.status, 'committed', res.error || res.status);
+    const man = await e.client.manifest(res.id);
+    assert.ok(man.excludes && man.excludes.patterns.includes('node_modules'));
+    assert.ok(man.excludes.patterns.includes('.next'));
+    const nm = man.excludes.stats.find(s => s.pattern === 'node_modules');
+    assert.equal(nm.files, 2);
+    assert.ok(nm.bytes > 0);
+    const nxt = man.excludes.stats.find(s => s.pattern === '.next');
+    assert.equal(nxt.files, 1);
+    assert.ok(!man.files.some(f => String(f.path).split('/').includes('node_modules')));
+    assert.ok(!man.files.some(f => String(f.path).split('/').includes('.next')));
+    assert.ok(man.files.some(f => f.path === 'ok.txt'));
+    const note = brain.docs.get((await e.client.get(res.id)).archive.notePath).c;
+    assert.match(note, /## Excluded from this archive/);
+    assert.match(note, /node_modules/);
+    const dest = tmp('oc-ex-restore-');
+    const r = await C.restoreArchive({ client: e.client, id: res.id, dest, log: silent });
+    assert.ok(fs.existsSync(path.join(r.target, 'ok.txt')));
+    assert.ok(!fs.existsSync(path.join(r.target, 'node_modules')));
+    assert.ok(!fs.existsSync(path.join(r.target, '.next')));
+  } finally { e.close(); }
+});
+
+test('push: a custom --exclude is recorded; a private key outside excludes still blocks', { skip: skipTar }, async () => {
+  const e = await env();
+  try {
+    const src = folderWith({
+      'keep.txt': 'keep',
+      'scratch/tmp.bin': 'yyyy',
+      'id.txt': `${FAKE_KEY_BLOCK}\nabc\n`,
+    });
+    const blocked = await C.pushFolder({
+      folder: src, client: e.client, log: silent,
+      opts: { noGitleaks: true, exclude: ['scratch'] },
+    });
+    assert.equal(blocked.status, 'blocked');
+    assert.ok(blocked.findings.some(f => f.file === 'id.txt' && S.isPrivateKeyRule(f.rule)));
+    assert.ok(!blocked.findings.some(f => String(f.file).startsWith('scratch')));
+
+    const clean = folderWith({ 'keep.txt': 'keep', 'scratch/tmp.bin': 'yyyy' });
+    const res = await C.pushFolder({
+      folder: clean, client: e.client, log: silent,
+      opts: { noGitleaks: true, exclude: ['scratch'] },
+    });
+    assert.equal(res.status, 'committed');
+    const man = await e.client.manifest(res.id);
+    assert.ok(man.excludes.patterns.includes('scratch'));
+    const st = man.excludes.stats.find(s => s.pattern === 'scratch');
+    assert.equal(st.files, 1);
+    assert.equal(st.bytes, 4);
+    assert.ok(!man.files.some(f => String(f.path).startsWith('scratch')));
+    const dest = tmp('oc-ex-custom-');
+    const r = await C.restoreArchive({ client: e.client, id: res.id, dest, log: silent });
+    assert.ok(fs.existsSync(path.join(r.target, 'keep.txt')));
+    assert.ok(!fs.existsSync(path.join(r.target, 'scratch')));
+  } finally { e.close(); }
+});
+
+test('push: patterns that would exclude the root or the manifest are refused', { skip: skipTar }, async () => {
+  const e = await env();
+  try {
+    const src = folderWith({ 'a.txt': 'x' });
+    await assert.rejects(C.pushFolder({
+      folder: src, client: e.client, log: silent,
+      opts: { noGitleaks: true, exclude: ['manifest.json'] },
+    }), /manifest/);
+    await assert.rejects(C.pushFolder({
+      folder: src, client: e.client, log: silent,
+      opts: { noGitleaks: true, exclude: ['..'] },
+    }), /exclude pattern/);
+    await assert.rejects(C.pushFolder({
+      folder: src, client: e.client, log: silent,
+      opts: { noGitleaks: true, exclude: ['*'] },
+    }), /archive root|exclude pattern/);
+  } finally { e.close(); }
+});
+
+test('push and restore round-trip with bsdtar (OVERCLAW_TAR)', { skip: skipBsd }, async () => {
+  const prev = process.env.OVERCLAW_TAR;
+  process.env.OVERCLAW_TAR = 'bsdtar';
+  try {
+    assert.equal(C.resolveTar().flavor, 'bsd');
+    const e = await env();
+    try {
+      const src = folderWith({
+        'notes/a.md': '# hi\n',
+        'empty.txt': '',
+        'ok.txt': 'hello',
+        'node_modules/pkg/index.js': 'should be omitted\n',
+      });
+      fs.mkdirSync(path.join(src, 'emptydir'));
+      fs.symlinkSync('ok.txt', path.join(src, 'ln'));
+      const res = await C.pushFolder({ folder: src, client: e.client, log: silent, opts: { noGitleaks: true } });
+      assert.equal(res.status, 'committed', res.error || res.status);
+      const man = await e.client.manifest(res.id);
+      assert.ok(man.excludes.patterns.includes('node_modules'));
+      assert.ok(!man.files.some(f => String(f.path).includes('node_modules')));
+      const dest = tmp('oc-bsd-restore-');
+      const r = await C.restoreArchive({ client: e.client, id: res.id, dest, log: silent });
+      assert.equal(fs.readFileSync(path.join(r.target, 'ok.txt'), 'utf8'), 'hello');
+      assert.equal(fs.readFileSync(path.join(r.target, 'notes/a.md'), 'utf8'), '# hi\n');
+      assert.equal(fs.readFileSync(path.join(r.target, 'empty.txt'), 'utf8'), '');
+      assert.ok(fs.lstatSync(path.join(r.target, 'ln')).isSymbolicLink());
+      assert.equal(fs.readlinkSync(path.join(r.target, 'ln')), 'ok.txt');
+      assert.ok(fs.statSync(path.join(r.target, 'emptydir')).isDirectory());
+      assert.ok(!fs.existsSync(path.join(r.target, 'node_modules')));
+    } finally { e.close(); }
+  } finally {
+    if (prev === undefined) delete process.env.OVERCLAW_TAR;
+    else process.env.OVERCLAW_TAR = prev;
+  }
+});
