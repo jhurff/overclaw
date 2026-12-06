@@ -1,5 +1,5 @@
 {
-  "_readme": "Copy this file to config/instance.json and fill in your values. config/instance.json is gitignored and never committed. Nodes list active agents in agents and retired ones in retiredAgents: a node with only retired agents shows Retired instead of a heartbeat. hbKeys adds per-agent heartbeat folders to a node, and securityAsset false keeps a managed-platform node out of security discovery. In agentMap, retired true keeps an old path or name for history but never routes to it or wakes it. In scheduledTasksFallback, set enabled false and retired true to keep a row visible as Retired without deleting it (so it can be rolled back). mbp-health is a system source, not an agent.",
+  "_readme": "Copy this file to config/instance.json and fill in your values. config/instance.json is gitignored and never committed. Nodes list active agents in agents and retired ones in retiredAgents: a node with only retired agents shows Retired instead of a heartbeat. hbKeys adds per-agent heartbeat folders to a node, and securityAsset false keeps a managed-platform node out of security discovery. In agentMap, retired true keeps an old path or name for history but never routes to it or wakes it. In scheduledTasksFallback, set enabled false and retired true to keep a row visible as Retired without deleting it (so it can be rolled back). mbp-health is a system source, not an agent. webhookHostAllowlist is an optional list of hostnames or IPs that may resolve to private RFC1918, CGNAT (100.64.0.0/10), or IPv6 ULA addresses, for example a tailnet host. It is empty by default. Loopback, link-local, unspecified, and cloud metadata addresses stay blocked even when the host is listed.",
   "operatorName": "Operator",
   "operatorNames": [
     "Operator"
@@ -7,6 +7,7 @@
   "swarmName": "your agent swarm",
   "securityAuditLogUrl": "",
   "overclawLogsDir": "",
+  "webhookHostAllowlist": [],
   "network": {
     "localhostIp": "127.0.0.1",
     "localnetIp": "192.0.2.10",
