@@ -1,0 +1,20 @@
+{
+  "_readme": "Copy to config/archive.json on the OverClaw host (gitignored) or point OVERCLAW_ARCHIVE_CONFIG at it. The feature stays off until this file exists. See docs/archive.md.",
+  "root": "/srv/overclaw-archive",
+  "diskPaths": ["/"],
+  "minFreeBytes": 107374182400,
+  "chunkSize": 8388608,
+  "maxArchiveBytes": 214748364800,
+  "uploadTtlHours": 72,
+  "allowUnlistedAgents": false,
+  "defaultQuotaBytes": 0,
+  "agents": {
+    "example-agent": { "quotaBytes": 53687091200 },
+    "another-agent": { "quotaBytes": 10737418240, "noteDir": "Agents/{Agent}/Archive" }
+  },
+  "indexNote": {
+    "enabled": true,
+    "dirTemplate": "Archive/{Agent}",
+    "largestItems": 10
+  }
+}

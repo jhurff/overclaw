@@ -1,0 +1,106 @@
+#!/usr/bin/env node
+'use strict';
+/**
+ * overclaw-archive: push a folder to the OverClaw Brain Archive, list your
+ * archives, or restore one. See docs/archive.md.
+ *
+ *   overclaw-archive push <folder> [--delete-local] [--dry-run] ...
+ *   overclaw-archive list
+ *   overclaw-archive restore <id> [dest] [--no-extract] [--force]
+ *
+ * Environment: OVERCLAW_URL, OVERCLAW_AGENT (the X-Agent-Name), and the
+ * existing agent key in OVERCLAW_TOKEN_FILE (preferred) or OVERCLAW_TOKEN.
+ */
+const C = require('../lib/archiveClient');
+
+const USAGE = `usage:
+  overclaw-archive push <folder> [options]
+      Streams the folder (tar | zstd -> chunked upload). Nothing is staged on disk.
+      --delete-local            delete <folder> after the server confirms the sha256 AND the folder
+                                still matches what was archived (full re-hash)
+      --dry-run                 scan and build the manifest only; upload nothing
+      --allow-secrets <digest>  upload despite scan findings. <digest> is printed when the push is
+                                blocked and must match the current findings
+      --allow-reason "<text>"   required with --allow-secrets (10+ characters, stored in the index note)
+      --no-gitleaks             use the built-in scanner only
+      --max-scan-bytes <n>      files above this are reported as unscanned:too-large (default 2097152)
+      --work-dir <dir>          where the small manifest and file list go (default: system temp dir)
+      --level <1-19>            zstd level (default 3)
+  overclaw-archive list
+  overclaw-archive restore <id> [dest] [--no-extract] [--force] [--no-verify-files]
+common: --url <base>  --agent <name>  (or OVERCLAW_URL / OVERCLAW_AGENT)
+key:    OVERCLAW_TOKEN_FILE=<path to the existing agent key> (or OVERCLAW_TOKEN)
+needs:  GNU tar and zstd on the PATH (gitleaks optional)`;
+
+function parseArgs(argv) {
+  const flags = {}; const pos = [];
+  const withValue = new Set(['--url', '--agent', '--work-dir', '--level', '--allow-secrets', '--allow-reason', '--max-scan-bytes']);
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (withValue.has(a)) { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); flags[a.slice(2)] = argv[++i]; }
+    else if (a.startsWith('--')) flags[a.slice(2)] = true;
+    else pos.push(a);
+  }
+  return { flags, pos };
+}
+
+const fmt = (n) => {
+  const v = Number(n) || 0;
+  if (v >= 1024 ** 3) return (v / 1024 ** 3).toFixed(2) + ' GB';
+  if (v >= 1024 ** 2) return (v / 1024 ** 2).toFixed(1) + ' MB';
+  if (v >= 1024) return (v / 1024).toFixed(1) + ' KB';
+  return v + ' B';
+};
+const log = (...a) => console.error(...a);
+
+function client(flags) {
+  return new C.ArchiveClient({
+    url: flags.url || process.env.OVERCLAW_URL,
+    agent: (flags.agent || process.env.OVERCLAW_AGENT || '').toLowerCase(),
+    token: C.readToken(),
+  });
+}
+
+async function push(folder, flags) {
+  const dry = !!flags['dry-run'];
+  const res = await C.pushFolder({
+    folder, client: dry ? null : client(flags), log,
+    opts: {
+      dryRun: dry, deleteLocal: !!flags['delete-local'], noGitleaks: !!flags['no-gitleaks'], level: flags.level, workDir: flags['work-dir'],
+      allowSecrets: flags['allow-secrets'] === true ? 'invalid' : flags['allow-secrets'], allowReason: flags['allow-reason'],
+      maxScanBytes: flags['max-scan-bytes'] ? Number(flags['max-scan-bytes']) : undefined,
+    },
+  });
+  if (res.status === 'blocked') { process.exitCode = 3; return; }
+  if (res.status === 'dry-run') { log(`Dry run: ${res.entries} entries, nothing uploaded.`); return; }
+  console.log(JSON.stringify({ id: res.id, size: res.size, sha256: res.sha256, notePath: res.notePath, deleted: res.deleted }));
+  if (res.deleteRefused) process.exitCode = 4;
+}
+
+async function list(flags) {
+  const r = await client(flags).list();
+  const u = r.usage;
+  console.log(`agent ${u.agent}: ${fmt(u.usedBytes)} used of ${fmt(u.quotaBytes)} quota (${fmt(u.pendingBytes)} reserved by open uploads), host free ${fmt(u.freeDiskBytes)} (floor ${fmt(u.minFreeBytes)})`);
+  if (!r.archives.length) { console.log('no archives'); return; }
+  for (const a of r.archives) console.log(`${a.id}  ${fmt(a.size).padStart(10)}  ${a.createdAt}  ${a.sourceHost || '?'}:${a.sourcePath || '?'}`);
+}
+
+async function restore(id, dest, flags) {
+  if (!id) throw new Error('restore needs an archive id');
+  const r = await C.restoreArchive({
+    client: client(flags), id, dest, noExtract: !!flags['no-extract'], force: !!flags.force, verifyFiles: !flags['no-verify-files'], log,
+  });
+  console.log(r.target || r.file);
+}
+
+async function main() {
+  const [cmd, ...rest] = process.argv.slice(2);
+  const { flags, pos } = parseArgs(rest);
+  if (!cmd || cmd === 'help' || flags.help) { console.log(USAGE); return; }
+  if (cmd === 'push') return push(pos[0], flags);
+  if (cmd === 'list') return list(flags);
+  if (cmd === 'restore') return restore(pos[0], pos[1], flags);
+  console.error(USAGE); process.exitCode = 2;
+}
+
+main().catch((err) => { console.error('overclaw-archive: ' + err.message); process.exitCode = process.exitCode || 1; });

@@ -207,6 +207,8 @@ The Express / EJS app is a read-mostly oversight UI on top of BrainStore and, wh
 | `/gap-atlas` | Blind-spot map from `08 - QA-and-Monitoring/ATLAS/` |
 | `/releases` | Read-only release tracker for registered apps: latest commits, release tag, last successful deploy, live Cloud Run revision with traffic, and the rollback revision. JSON at `/api/releases`. See [docs/releases.md](docs/releases.md). |
 
+**Brain Archive.** Agents can stream a compressed copy of a folder (`.tar.zst` plus manifest, no local staging, secret-scanned first) to per-agent storage on the OverClaw host with `scripts/overclaw-archive`, list it with quota usage, and restore it with a sha256 check. Each commit writes a searchable index note to the Brain. Off until `config/archive.json` exists. See [docs/archive.md](docs/archive.md).
+
 Heartbeat markdown under `08 - QA-and-Monitoring/Heartbeats/` is still scanned from disk by `lib/VaultReader.js` (read-only). Document reads and writes go through BrainStore, not git.
 
 ---
