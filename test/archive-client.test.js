@@ -738,6 +738,55 @@ test('bsdTarNameBatches packs extra hard-link names in inode-unique batches', ()
   assert.deepEqual(s.extraBatches, [['proj/b.txt'], ['proj/d.txt']]);
 });
 
+function ustarEntry(name, data) {
+  const h = Buffer.alloc(512);
+  Buffer.from(name).copy(h, 0, 0, 100);
+  h.write('0000644\0', 100);
+  h.write('0000000\0', 108);
+  h.write('0000000\0', 116);
+  h.write(data.length.toString(8).padStart(11, '0') + '\0', 124);
+  h.write('00000000000\0', 136);
+  h.write('        ', 148);
+  h.write('0', 156);
+  h.write('ustar\0', 257);
+  h.write('00', 263);
+  let sum = 0; for (const b of h) sum += b;
+  h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
+  const pad = Buffer.alloc((512 - (data.length % 512)) % 512);
+  return Buffer.concat([h, data, pad]);
+}
+
+function omitTarEofBuffer(buf, chunkSize) {
+  return new Promise((resolve, reject) => {
+    const om = new C.OmitTarEof();
+    const out = [];
+    om.on('data', (c) => out.push(c));
+    om.on('error', reject);
+    om.on('end', () => resolve(Buffer.concat(out)));
+    if (!chunkSize) { om.end(buf); return; }
+    for (let i = 0; i < buf.length; i += chunkSize) om.write(buf.subarray(i, i + chunkSize));
+    om.end();
+  });
+}
+
+test('stripTarEof and OmitTarEof keep a last-file data block that is all zeros', async () => {
+  const payload = Buffer.alloc(512); // all zeros, size is a full block
+  const eof = Buffer.alloc(1024); // two end-of-archive blocks
+  const padding = Buffer.alloc(10 * 1024); // bsdtar-style blocking
+  const entry = ustarEntry('z.bin', payload);
+  const archive = Buffer.concat([entry, eof, padding]);
+  const stripped = C.stripTarEof(archive);
+  assert.equal(stripped.length, entry.length);
+  assert.ok(stripped.equals(entry));
+  // a mid-size file still loses only the EOF / padding
+  const mid = ustarEntry('a.txt', Buffer.from('hello'));
+  assert.ok(C.stripTarEof(Buffer.concat([mid, eof, padding])).equals(mid));
+  for (const n of [100, 512, 513, 2000, archive.length]) {
+    const out = await omitTarEofBuffer(archive, n);
+    assert.ok(out.equals(entry), 'OmitTarEof chunk size ' + n);
+  }
+});
+
 test('push and restore round-trip with bsdtar (OVERCLAW_TAR)', { skip: skipBsd || !BSDTAR && 'bsdtar not at an absolute path' }, async () => {
   await withTar(BSDTAR, async () => {
     assert.equal(C.resolveTar().flavor, 'bsd');
@@ -803,6 +852,39 @@ test('push with hard links commits and restores under both GNU tar and bsdtar', 
       } finally { e.close(); }
     });
   }
+});
+
+test('bsdtar push keeps a hard-linked file that is last in its batch and ends in a zero block', { skip: skipBsd || !BSDTAR && 'bsdtar not at an absolute path' }, async () => {
+  await withTar(BSDTAR, async () => {
+    const e = await env();
+    try {
+      // 1024 bytes so the last 512-byte tar payload block is all zeros; the
+      // leading text keeps the fixture readable. A 512-byte all-zero file is
+      // flagged unscanned:binary, so allow that digest in the push.
+      const zeros = Buffer.concat([Buffer.from('synthetic-zero-block\n'), Buffer.alloc(1024 - 'synthetic-zero-block\n'.length)]);
+      const src = folderWith({ 'keep.txt': 'visible' });
+      fs.writeFileSync(path.join(src, 'zeros.bin'), zeros);
+      fs.linkSync(path.join(src, 'zeros.bin'), path.join(src, 'zeros-link.bin'));
+      const batches = C.bsdTarNameBatches('proj', [
+        { path: 'keep.txt', type: 'file', ino: '1' },
+        { path: 'zeros.bin', type: 'file', ino: '2' },
+        { path: 'zeros-link.bin', type: 'file', ino: '2' },
+      ]);
+      assert.deepEqual(batches.extraBatches, [['proj/zeros-link.bin']]);
+      const inv = await S.inventory(src, { useGitleaks: false });
+      const digest = S.findingsDigest(inv.findings);
+      const res = await C.pushFolder({
+        folder: src, client: e.client, log: silent,
+        opts: { noGitleaks: true, allowSecrets: digest, allowReason: 'fixture ends with a 512-byte zero block' },
+      });
+      assert.equal(res.status, 'committed', res.error || res.deleteRefused || JSON.stringify(res.findings || []));
+      const dest = tmp('oc-zero-restore-');
+      const r = await C.restoreArchive({ client: e.client, id: res.id, dest, log: silent });
+      assert.ok(fs.readFileSync(path.join(r.target, 'zeros.bin')).equals(zeros));
+      assert.ok(fs.readFileSync(path.join(r.target, 'zeros-link.bin')).equals(zeros));
+      assert.equal(fs.readFileSync(path.join(r.target, 'keep.txt'), 'utf8'), 'visible');
+    } finally { e.close(); }
+  });
 });
 
 function setUserXattr(file, key, val) {
