@@ -244,6 +244,8 @@ test('retired-job policy and renamed jobs are not flagged', () => {
   const hb = [
     ...runs('alpha', 'old-report', stale),
     ...runs('alpha', 'gone-job', stale),
+    // a decoy listed before the real successor, further from the old time of day
+    ...runs('alpha', 'misc-once', [et(2026, 12, 5, 19, 30)]),
     // listed first on purpose: a one-run job at the same hour must not be named the successor when a renamed job exists
     ...runs('alpha', 'unrelated-once', [et(2026, 12, 6, 6, 5)]),
     // old-report came back under a longer name that first ran after its last run
@@ -260,7 +262,7 @@ test('retired-job policy and renamed jobs are not flagged', () => {
   assert.match(jobOf(out, 'alpha', 'old-report').reason, /old report v2/);
   assert.equal(jobOf(out, 'alpha', 'gone-job').state, 'retired');
   assert.equal(jobOf(out, 'alpha', 'evening-sweep').state, 'superseded');
-  assert.match(jobOf(out, 'alpha', 'evening-sweep').reason, /same time slot/);
+  assert.match(jobOf(out, 'alpha', 'evening-sweep').reason, /dusk check.*same time slot/);
   assert.equal(out.summary.flagged, 0);
 });
 
@@ -271,6 +273,21 @@ test('uneven runs are not called a rhythm, so they are never flagged', () => {
   const out = run({ registry: [reg('alpha', 'Active')], registryText: REG_TEXT, heartbeats: runs('alpha', 'bursty', t), now: NOW });
   assert.equal(jobOf(out, 'alpha', 'bursty').state, 'irregular');
   assert.equal(out.summary.flagged, 0);
+});
+
+test('a time written as HHMM in the file name is read as a time, not a job name', () => {
+  const hb = every(et(2026, 11, 28, 9, 10), DAY, 7).map(ms => {
+    const t = stamp(ms); // YYYY-MM-DDTHH:MM
+    const [d, hm] = t.split('T');
+    // What the shared filename parser reports for YYYY-MM-DD-HHMM-job.md: date only, type led by the digits.
+    return { machine: 'Pool', subAgent: 'alpha', date: d, type: hm.replace(':', '') + ' morning-sweep', filename: d + '-' + hm.replace(':', '') + '-morning-sweep.md' };
+  });
+  const out = run({ registry: [reg('alpha', 'Active')], registryText: REG_TEXT, heartbeats: hb, now: et(2026, 12, 4, 10, 0) });
+  const j = jobOf(out, 'alpha', 'morning-sweep');
+  assert.ok(j, 'job found under its real name');
+  assert.equal(j.precision, 'minute');
+  assert.match(j.lastRun.et, /Fri Dec 4 9:10 AM ET/);
+  assert.equal(j.state, 'on_time');
 });
 
 test('generic names and date-only heartbeats are handled', () => {
