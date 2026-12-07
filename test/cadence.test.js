@@ -244,6 +244,8 @@ test('retired-job policy and renamed jobs are not flagged', () => {
   const hb = [
     ...runs('alpha', 'old-report', stale),
     ...runs('alpha', 'gone-job', stale),
+    // a decoy listed before the real successor, further from the old time of day
+    ...runs('alpha', 'misc-once', [et(2026, 12, 5, 19, 30)]),
     // listed first on purpose: a one-run job at the same hour must not be named the successor when a renamed job exists
     ...runs('alpha', 'unrelated-once', [et(2026, 12, 6, 6, 5)]),
     // old-report came back under a longer name that first ran after its last run
@@ -260,7 +262,7 @@ test('retired-job policy and renamed jobs are not flagged', () => {
   assert.match(jobOf(out, 'alpha', 'old-report').reason, /old report v2/);
   assert.equal(jobOf(out, 'alpha', 'gone-job').state, 'retired');
   assert.equal(jobOf(out, 'alpha', 'evening-sweep').state, 'superseded');
-  assert.match(jobOf(out, 'alpha', 'evening-sweep').reason, /same time slot/);
+  assert.match(jobOf(out, 'alpha', 'evening-sweep').reason, /dusk check.*same time slot/);
   assert.equal(out.summary.flagged, 0);
 });
 
