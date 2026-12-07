@@ -3,6 +3,7 @@
 <head>
   <%- include('partials/document-head') %>
   <link rel="stylesheet" href="/swarm-feed.css?v=<%= assetV %>">
+  <link rel="stylesheet" href="/cadence.css?v=<%= assetV %>">
   <style>
     .ad-wrap { min-width:0; grid-column:1 / -1; }
     .ad-top { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:4px 0 16px; }
@@ -72,6 +73,8 @@
             </dl>
           </section>
 
+          <div id="cadence-root" data-cadence="<%= agent.name %>"></div>
+
           <section class="ad-card">
             <h2 class="ad-h">Tasks</h2>
             <% const groups = [['In progress', agent.tasks.inProgress], ['Blocked', agent.tasks.blocked], ['Inbox', agent.tasks.inbox], ['Recently done', agent.tasks.done]]; %>
@@ -140,6 +143,7 @@
     </main>
   </div>
   <%- include('partials/chrome-end') %>
+  <script src="/cadence.js?v=<%= assetV %>"></script>
   <script>
   (function () {
     function rel(ts) {

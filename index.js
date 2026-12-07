@@ -6,7 +6,9 @@ const fs = require('fs').promises; // For async file operations
 const crypto = require('crypto');
 const ClawBridge = require('./lib/ClawBridge'); // Import ClawBridge
 const swarmFeed = require('./lib/feed');
-const { buildHeartbeatHistory } = require('./lib/agents');
+const { buildHeartbeatHistory, deriveHeartbeatKeys } = require('./lib/agents');
+const cadenceLib = require('./lib/cadence');
+const alertPolicyLib = require('./lib/alertPolicy');
 const { createAuth, seedViewerFromEnv } = require('./lib/auth');
 const ASSET_V = String(Date.now());
 const VaultReader = require('./lib/VaultReader'); // Vault integration
@@ -2205,6 +2207,65 @@ app.get('/api/swarm/summary', async (req, res) => {
 });
 
 // GET /api/security/swarm-posture — live AI swarm security posture checks
+// ---------------------------------------------------------------------------
+// GET /api/swarm/cadence — expected cadence and silence state per recurring job
+// Read-only. Derived from heartbeats, the Agent Registry and Task Board standing
+// rows; see lib/cadence.js for the rules. Cached for a minute. No secrets.
+// ---------------------------------------------------------------------------
+let cadenceCache = { at: 0, data: null, pending: null };
+async function computeCadence() {
+  if (!vaultReader) return null;
+  const now = Date.now();
+  if (cadenceCache.data && now - cadenceCache.at < 60 * 1000) return cadenceCache.data;
+  if (cadenceCache.pending) return cadenceCache.pending;
+  cadenceCache.pending = (async () => {
+    const [registry, registryText, heartbeats] = await Promise.all([
+      vaultReader.getAgentRegistry(),
+      vaultReader.getAgentRegistryText().catch(() => ''),
+      vaultReader.listHeartbeatEntries(),
+    ]);
+    let standing = [];
+    let standingAvailable = true;
+    try {
+      const board = await vaultReader.getTaskBoard();
+      const st = board.standing || {};
+      standing = [...(st.scheduled || []), ...(st.active || []), ...(st.inactive || [])].map(t => ({
+        taskId: t.taskId, cadence: t.cadence, heartbeatJob: t.heartbeatJob, standingStatus: t.standingStatus, agent: t.agent,
+      }));
+    } catch (e) {
+      standingAvailable = false;
+      console.warn('[cadence] task board unavailable, using heartbeat intervals only: ' + e.message);
+    }
+    const rules = (instanceConfig.readInstanceConfig() || {}).heartbeatKeyRules || [];
+    const data = cadenceLib.buildCadence({
+      registry, registryText, heartbeats, standing,
+      retiredPolicy: alertPolicyLib.loadRetiredPolicy(),
+      deriveKeys: reg => deriveHeartbeatKeys(reg, rules),
+      matchRetired: alertPolicyLib.matchRetired,
+      now: Date.now(),
+    });
+    data.standingAvailable = standingAvailable;
+    cadenceCache = { at: Date.now(), data, pending: null };
+    return data;
+  })().catch(err => { cadenceCache.pending = null; throw err; });
+  return cadenceCache.pending;
+}
+
+app.get('/api/swarm/cadence', async (req, res) => {
+  try {
+    const data = await computeCadence();
+    if (!data) return res.status(503).json({ error: 'Brain not available' });
+    const want = String(req.query.agent || '').trim().toLowerCase().slice(0, 80);
+    if (!want) return res.json(data);
+    const agents = data.agents.filter(a => a.name.toLowerCase() === want);
+    const flags = data.flags.filter(f => f.agent.toLowerCase() === want);
+    res.json(Object.assign({}, data, { agents, flags, filteredTo: want }));
+  } catch (err) {
+    console.error('[swarm/cadence] error:', err.message);
+    res.status(500).json({ error: 'Cadence could not be computed' });
+  }
+});
+
 app.get('/api/security/swarm-posture', async (req, res) => {
   const { execSync } = require('child_process');
   const HOME = process.env.HOME;

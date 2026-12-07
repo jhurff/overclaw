@@ -328,6 +328,7 @@
   </style>
   <link rel="stylesheet" href="/swarm-feed.css?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>">
   <link rel="stylesheet" href="/swarm-reactor.css?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>">
+  <link rel="stylesheet" href="/cadence.css?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>">
 </head>
 <body>
   <%- include('partials/app-header') %>
@@ -359,6 +360,9 @@
 
       <!-- Swarm Reactor hero (public/swarm-reactor.js), driven by the live feed -->
       <div id="rx-root"></div>
+
+      <!-- Job cadence: expected rhythm, last run, next due and state (public/cadence.js) -->
+      <div id="cadence-root" data-cadence=""></div>
 
       <!-- Live Swarm Feed (public/swarm-feed.js) -->
       <div id="lf-root"></div>
@@ -935,6 +939,7 @@
   </script>
   <script src="/swarm-payload.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
   <script src="/swarm-reactor.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
+  <script src="/cadence.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
   <script src="/swarm-feed.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
   <script src="/swarm-timeline.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
 <%- include('partials/chrome-end') %>

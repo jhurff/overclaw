@@ -1,0 +1,51 @@
+/* Job cadence panel. Only theme tokens are used, on the card surface, so each pack keeps its own contrast. */
+.cd-panel {
+  background: var(--oc-bg-card);
+  color: var(--oc-text);
+  border: 1px solid var(--oc-border);
+  border-radius: var(--oc-radius, 8px);
+  padding: 0.8rem 0.9rem;
+  margin: 0 0 0.9rem;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.cd-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.9rem; }
+.cd-title { font-size: 0.95rem; font-weight: 700; margin: 0; color: var(--oc-text); }
+.cd-sum { font-size: 0.8rem; color: var(--oc-text-muted); }
+.cd-note, .cd-none, .cd-quiet { font-size: 0.8rem; color: var(--oc-text-muted); margin: 0.4rem 0; overflow-wrap: anywhere; }
+.cd-how { font-size: 0.8rem; color: var(--oc-text-muted); margin: 0.3rem 0 0.6rem; }
+.cd-how summary, .cd-learn summary { cursor: pointer; color: var(--oc-text-link, var(--oc-accent-text)); padding: 0.25rem 0; min-height: 24px; }
+.cd-how summary:focus-visible, .cd-learn summary:focus-visible, .cd-agent-link:focus-visible {
+  outline: 2px solid var(--oc-accent-text); outline-offset: 2px;
+}
+.cd-how ul { margin: 0.3rem 0 0; padding-left: 1.1rem; }
+.cd-how li { margin: 0.2rem 0; color: var(--oc-text-muted); }
+.cd-sub { font-size: 0.85rem; font-weight: 700; margin: 0.8rem 0 0.3rem; color: var(--oc-text); display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.cd-agent-link { color: var(--oc-text-link, var(--oc-accent-text)); text-decoration: underline; text-transform: lowercase; }
+.cd-agent-state { margin: 0.2rem 0; font-size: 0.8rem; color: var(--oc-text-muted); }
+.cd-scroll { max-width: 100%; overflow-x: auto; }
+.cd-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+.cd-table th, .cd-table td { text-align: left; padding: 0.4rem 0.5rem; border-top: 1px solid var(--oc-border); vertical-align: top; color: var(--oc-text); }
+.cd-table thead th { font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--oc-text-muted); border-top: 0; }
+.cd-job { font-weight: 600; overflow-wrap: anywhere; }
+.cd-why td { border-top: 0; padding-top: 0; color: var(--oc-text-muted); font-size: 0.78rem; overflow-wrap: anywhere; }
+.cd-ev { margin: 0.25rem 0 0; padding-left: 1.1rem; }
+.cd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.cd-pill {
+  display: inline-block; font-size: 0.72rem; font-weight: 700; line-height: 1.5;
+  border: 1px solid currentColor; border-radius: 999px; padding: 0 0.55rem; background: transparent;
+  color: var(--oc-text-muted); white-space: nowrap;
+}
+.cd-pill.cd-late { color: var(--oc-danger-text); }
+.cd-pill.cd-on-time, .cd-pill.cd-active { color: var(--oc-success-text); }
+.cd-learn { margin: 0.4rem 0; font-size: 0.8rem; }
+
+@media (max-width: 640px) {
+  .cd-table, .cd-table tbody, .cd-table tr, .cd-table th, .cd-table td { display: block; width: 100%; box-sizing: border-box; }
+  .cd-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .cd-row { border-top: 1px solid var(--oc-border); padding: 0.45rem 0; }
+  .cd-table th, .cd-table td { border-top: 0; padding: 0.15rem 0; }
+  .cd-table td[data-label]::before { content: attr(data-label) ': '; color: var(--oc-text-muted); font-weight: 600; }
+  .cd-why { padding-bottom: 0.4rem; }
+}

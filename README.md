@@ -145,6 +145,10 @@ If `MCP_API_KEY` is not set, the MCP and agent REST routes stay open as before.
 
 `GET /api/feed/range?from=<ms>&to=<ms>&bucket=<ms>&agent=&type=a,b&q=&limit=1000` returns `{ from, to, bucketMs, buckets, total, events, truncated, oldestEventTs, filtered, serverTime }` for the timeline. `from`/`to` default to the last hour (31 days at most); `bucket` defaults to about 120 buckets over the range. Each bucket is `{ t, total, types, agents }`. Without filters the bucket counts come straight from SQL; with filters they are counted from the matching events. `events` are newest first, at most `limit` (5000 max), and `truncated` says the list was cut. Requires a session or the bearer key.
 
+### Cadence API
+
+`GET /api/swarm/cadence` is a read-only view of each recurring job's expected cadence, last run, next due time (Eastern) and state (`on_time`, `late`, `learning`, `on_demand` and more). A job is late only when its last run is older than twice its own interval plus 30 minutes, for an Active agent. See [docs/cadence.md](docs/cadence.md).
+
 ### Network access
 
 The server listens on `PORT` (default `8355`) and `BIND_HOST` (default `127.0.0.1`).
