@@ -1,0 +1,518 @@
+'use strict';
+
+// Cadence-aware silence detection: rules (lib/cadence.js), GET /api/swarm/cadence,
+// and the panel on the Swarm overview and agent pages in every theme at 390px.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+const BrainStore = require('../lib/BrainStore');
+const { deriveHeartbeatKeys } = require('../lib/agents');
+const alertPolicy = require('../lib/alertPolicy');
+const { contrast, parseColor, composite, AA_TEXT } = require('../lib/contrast');
+const cadence = require('../lib/cadence');
+
+const { etWallToMs, buildCadence, parseCadence, parseAgentRoutines, addBusinessMs, weekendOverlapMs } = cadence;
+const HOUR = 3600e3;
+const DAY = 24 * HOUR;
+const ROOT = path.join(__dirname, '..');
+const CHROME = ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/local/bin/google-chrome']
+  .find(p => fs.existsSync(p));
+const THEMES = ['neutral', 'matrix', 'usa', 'desert-camo', 'galactic', 'steam-railway', 'highland'];
+
+// ---- fixtures: invented agents and jobs only ------------------------------
+
+function et(y, mo, d, h, mi) { return etWallToMs(y, mo, d, h || 0, mi || 0, 0); }
+
+function stamp(ms, withTime = true) {
+  const f = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/New_York', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  });
+  const p = {};
+  for (const x of f.formatToParts(new Date(ms))) p[x.type] = x.value;
+  return withTime ? `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}` : `${p.year}-${p.month}-${p.day}`;
+}
+
+/** Heartbeats for one job at the given epoch times. */
+function runs(agent, job, times, withTime = true) {
+  return times.map(ms => ({
+    machine: 'Pool', subAgent: agent, date: stamp(ms, withTime), type: job.replace(/-/g, ' '),
+    filename: stamp(ms, true).replace('T', '-').replace(':', '-') + '-' + job + '.md',
+  }));
+}
+
+function every(startMs, stepMs, count) {
+  const out = [];
+  for (let i = 0; i < count; i++) out.push(startMs + i * stepMs);
+  return out;
+}
+
+function reg(nickname, status, extra = {}) {
+  return Object.assign({ nickname, status, heartbeats: '`Heartbeats/Pool/' + nickname + '/`' }, extra);
+}
+
+function run(input) {
+  return buildCadence(Object.assign({
+    registry: [], registryText: '', heartbeats: [], standing: [], retiredPolicy: { jobs: [], agents: [] },
+    deriveKeys: r => deriveHeartbeatKeys(r, []), matchRetired: alertPolicy.matchRetired,
+  }, input));
+}
+
+function jobOf(out, agent, job) {
+  const a = out.agents.find(x => x.name === agent);
+  return a && a.jobs.find(j => j.job === job.replace(/-/g, ' '));
+}
+
+const REG_TEXT = [
+  '## Agent Cards', '',
+  '### alpha', '- **Routines:**', '  - nightly sync, daily', '- **Status:** Active', '',
+  '### bravo', '- **Routines:** none yet', '- **Status:** Active', '',
+  '### delta', '- **Routines:** none cataloged yet', '- **Status:** Active', '',
+].join('\n');
+
+// Monday 2026-12-07 10:00 ET is "now" for the fixed-time cases.
+const NOW = et(2026, 12, 7, 10, 0);
+
+// ---- time helpers ----------------------------------------------------------
+
+test('Eastern wall-clock times resolve across daylight saving', () => {
+  assert.equal(new Date(et(2026, 1, 5, 9, 0)).toISOString(), '2026-01-05T14:00:00.000Z');
+  assert.equal(new Date(et(2026, 7, 6, 9, 0)).toISOString(), '2026-07-06T13:00:00.000Z');
+  assert.equal(cadence.parseHeartbeatDate('2026-12-07T10:21').precision, 'minute');
+  assert.equal(cadence.parseHeartbeatDate('2026-12-07').precision, 'day');
+  assert.equal(cadence.parseHeartbeatDate('nonsense'), null);
+});
+
+test('weekend time is skipped, including across the spring DST change', () => {
+  const fri = et(2026, 12, 4, 9, 0);
+  assert.equal(weekendOverlapMs(fri, fri + 4 * DAY), 2 * DAY);
+  assert.equal(addBusinessMs(fri, 24 * HOUR), et(2026, 12, 7, 9, 0));
+  assert.equal(addBusinessMs(fri, 48 * HOUR), et(2026, 12, 8, 9, 0));
+  const marFri = et(2026, 3, 6, 17, 0); // DST starts Sunday 2026-03-08
+  assert.equal(addBusinessMs(marFri, 24 * HOUR), et(2026, 3, 9, 17, 0));
+});
+
+// ---- cadence parsing --------------------------------------------------------
+
+test('standing-row cadences: named values and cron strings', () => {
+  assert.equal(parseCadence('daily').intervalMs, DAY);
+  assert.equal(parseCadence('weekdays').weekdays, true);
+  assert.equal(parseCadence('weekly').intervalMs, 7 * DAY);
+  assert.equal(parseCadence('monthly').intervalMs, 30 * DAY);
+  const wk = parseCadence('0 9 * * 1-5');
+  assert.equal(wk.weekdays, true);
+  assert.equal(wk.intervalMs, DAY);
+  assert.equal(parseCadence('*/30 * * * *').intervalMs, 30 * 60e3);
+  assert.equal(parseCadence('0 9 * * 1').intervalMs, 7 * DAY);
+  assert.equal(parseCadence('whenever'), null);
+  assert.equal(parseCadence(''), null);
+});
+
+test('registry routines: none means on-demand, a list does not', () => {
+  const r = parseAgentRoutines(REG_TEXT);
+  assert.equal(r.alpha.onDemand, false);
+  assert.match(r.alpha.text, /nightly sync/);
+  assert.equal(r.bravo.onDemand, true);
+  assert.equal(r.delta.onDemand, true);
+});
+
+// ---- the rules --------------------------------------------------------------
+
+test('a daily job is late only past twice its interval plus 30 minutes, with the evidence', () => {
+  const last = et(2026, 12, 4, 6, 0); // runs 06:00 every day through Friday 12/4... then silence
+  const times = every(et(2026, 11, 28, 6, 0), DAY, 7); // 11/28 .. 12/4
+  const hb = runs('alpha', 'nightly-sync', times);
+  const base = { registry: [reg('alpha', '🟢 Active')], registryText: REG_TEXT, heartbeats: hb };
+  const edge = last + 2 * DAY + 30 * 60e3;
+
+  const inside = jobOf(run({ ...base, now: edge }), 'alpha', 'nightly-sync');
+  assert.equal(inside.state, 'on_time');
+  const outside = run({ ...base, now: edge + 60e3 });
+  const j = jobOf(outside, 'alpha', 'nightly-sync');
+  assert.equal(j.state, 'late');
+  assert.equal(j.expectedCadence, 'every 24 h');
+  assert.equal(outside.summary.flagged, 1);
+  assert.equal(outside.flags[0].agent, 'alpha');
+  assert.equal(j.evidence.runsInWindow, 7);
+  assert.equal(j.evidence.lastRuns.length, 6);
+  assert.match(j.evidence.lastRuns[5].file, /nightly-sync\.md$/);
+  assert.match(j.lastRun.et, /Fri Dec 4 6:00 AM ET/);
+  assert.match(j.nextDue.et, /Sat Dec 5 6:00 AM ET/);
+});
+
+test('fewer than 3 runs, or runs on fewer than 3 days, are learning and never flagged', () => {
+  const now = et(2026, 12, 7, 10, 0);
+  const two = runs('alpha', 'rare-job', [et(2026, 11, 24, 6), et(2026, 11, 25, 6)]);
+  const burst = runs('alpha', 'one-day-burst', every(et(2026, 11, 30, 6), 20 * 60e3, 6));
+  const out = run({ registry: [reg('alpha', 'Active')], registryText: REG_TEXT, heartbeats: [...two, ...burst], now });
+  assert.equal(jobOf(out, 'alpha', 'rare-job').state, 'learning');
+  assert.equal(jobOf(out, 'alpha', 'one-day-burst').state, 'learning');
+  assert.equal(out.summary.flagged, 0);
+});
+
+test('runs older than 14 days are ignored', () => {
+  const hb = runs('alpha', 'old-job', every(et(2026, 11, 1, 6), DAY, 5));
+  const out = run({ registry: [reg('alpha', 'Active')], registryText: REG_TEXT, heartbeats: hb, now: NOW });
+  assert.equal(jobOf(out, 'alpha', 'old-job'), undefined);
+});
+
+test('retired, not-active and on-demand agents are never flagged', () => {
+  const stale = every(et(2026, 11, 24, 6), DAY, 7); // dead since 11/30
+  const hb = [
+    ...runs('alpha', 'dead-job', stale), ...runs('bravo', 'dead-job', stale),
+    ...runs('charlie', 'dead-job', stale), ...runs('echo', 'dead-job', stale),
+  ];
+  const out = run({
+    registry: [reg('alpha', '🔴 Retired 2026-12-04'), reg('bravo', '🟢 Active'), reg('charlie', '🟡 Expected to report; heartbeat-quiet'), reg('echo', 'Inactive')],
+    registryText: REG_TEXT, heartbeats: hb, now: NOW,
+  });
+  assert.equal(out.summary.flagged, 1);
+  assert.equal(out.flags[0].agent, 'bravo');
+  const byName = n => out.agents.find(a => a.name === n);
+  assert.equal(byName('alpha').state, 'retired');
+  assert.deepEqual(byName('alpha').jobs, []);
+  assert.equal(byName('charlie').state, 'inactive');
+  assert.equal(byName('echo').state, 'inactive');
+  // bravo: the registry lists no routines, but its heartbeats do repeat on a rhythm, so it is judged on it.
+  assert.equal(byName('bravo').state, 'active');
+  assert.equal(jobOf(out, 'bravo', 'dead-job').state, 'late');
+});
+
+test('on-demand comes from registry data and holds while heartbeats show no rhythm', () => {
+  const hb = [
+    ...runs('bravo', 'one-off-a', [et(2026, 12, 1, 9)]),
+    ...runs('bravo', 'one-off-b', [et(2026, 12, 2, 9)]),
+    ...runs('delta', 'one-off-c', [et(2026, 12, 3, 9), et(2026, 12, 4, 9)]),
+  ];
+  const out = run({ registry: [reg('bravo', 'Active'), reg('delta', 'Active')], registryText: REG_TEXT, heartbeats: hb, now: NOW });
+  for (const n of ['bravo', 'delta']) {
+    const a = out.agents.find(x => x.name === n);
+    assert.equal(a.state, 'on_demand');
+    assert.ok(a.jobs.every(j => j.state === 'on_demand'));
+  }
+  assert.equal(out.summary.flagged, 0);
+  assert.equal(out.summary.agents.on_demand, 2);
+  // Rename an agent in the registry text: nothing is hardcoded, so the state follows the data.
+  const swapped = run({ registry: [reg('bravo', 'Active')], registryText: REG_TEXT.replace('### bravo', '### other'), heartbeats: hb, now: NOW });
+  assert.notEqual(swapped.agents[0].state, 'on_demand');
+});
+
+test('a weekday job is not late over the weekend, and is late after two weekdays', () => {
+  // Runs Monday to Friday at 09:00 for two weeks, nothing on weekends.
+  const times = [];
+  for (const [mo, d] of [[11, 23], [11, 24], [11, 25], [11, 26], [11, 27], [11, 30], [12, 1], [12, 2], [12, 3], [12, 4]]) times.push(et(2026, mo, d, 9, 0));
+  const base = { registry: [reg('alpha', 'Active')], registryText: REG_TEXT, heartbeats: runs('alpha', 'weekday-report', times) };
+  const mon = jobOf(run({ ...base, now: et(2026, 12, 7, 10, 0) }), 'alpha', 'weekday-report');
+  assert.equal(mon.state, 'on_time');
+  assert.equal(mon.weekdays, true);
+  assert.match(mon.expectedCadence, /^weekdays, every 24 h$/);
+  assert.match(mon.nextDue.et, /Mon Dec 7 9:00 AM ET/);
+  const tueMorning = jobOf(run({ ...base, now: et(2026, 12, 8, 9, 25) }), 'alpha', 'weekday-report');
+  assert.equal(tueMorning.state, 'on_time');
+  const tueLate = jobOf(run({ ...base, now: et(2026, 12, 8, 9, 31) }), 'alpha', 'weekday-report');
+  assert.equal(tueLate.state, 'late');
+});
+
+test('a Task Board standing cadence overrides the measured interval; inactive rows pause the job', () => {
+  const hourly = every(et(2026, 12, 3, 8, 0), HOUR, 50); // runs hourly through 12/5 09:00
+  const hb = runs('alpha', 'poller', hourly);
+  const base = { registry: [reg('alpha', 'Active')], registryText: REG_TEXT, heartbeats: hb };
+  const now = hourly[hourly.length - 1] + 6 * HOUR;
+  const measured = jobOf(run({ ...base, now }), 'alpha', 'poller');
+  assert.equal(measured.state, 'late');
+  assert.equal(measured.cadenceSource, 'heartbeats');
+  const daily = jobOf(run({ ...base, now, standing: [{ taskId: 'T-1', cadence: 'daily', heartbeatJob: 'poller', standingStatus: 'active', agent: 'grok-alpha' }] }), 'alpha', 'poller');
+  assert.equal(daily.state, 'on_time');
+  assert.equal(daily.cadenceSource, 'standing');
+  assert.equal(daily.expectedCadence, 'every 24 h');
+  assert.match(daily.evidence.method, /standing task T-1/);
+  const paused = jobOf(run({ ...base, now, standing: [{ taskId: 'T-1', cadence: 'daily', heartbeatJob: 'poller', standingStatus: 'inactive', agent: 'alpha' }] }), 'alpha', 'poller');
+  assert.equal(paused.state, 'paused');
+  // A row owned by a different registered agent does not apply to this one.
+  const other = jobOf(run({
+    registry: [reg('alpha', 'Active'), reg('zulu', 'Active')], registryText: REG_TEXT, heartbeats: hb, now,
+    standing: [{ taskId: 'T-2', cadence: 'daily', heartbeatJob: 'poller', standingStatus: 'active', agent: 'zulu' }],
+  }), 'alpha', 'poller');
+  assert.equal(other.state, 'late');
+});
+
+test('retired-job policy and renamed jobs are not flagged', () => {
+  const stale = every(et(2026, 11, 24, 6), DAY, 6); // last 11/29
+  const hb = [
+    ...runs('alpha', 'old-report', stale),
+    ...runs('alpha', 'gone-job', stale),
+    // old-report came back under a longer name that first ran after its last run
+    ...runs('alpha', 'old-report-v2', every(et(2026, 12, 2, 6), DAY, 6)),
+    // another job replaced at the same time of day under an unrelated name
+    ...runs('alpha', 'evening-sweep', every(et(2026, 11, 24, 18), DAY, 6)),
+    ...runs('alpha', 'dusk-check', every(et(2026, 12, 3, 18, 20), DAY, 4)),
+  ];
+  const out = run({
+    registry: [reg('alpha', 'Active')], registryText: REG_TEXT, heartbeats: hb, now: NOW,
+    retiredPolicy: { jobs: [{ job: 'gone-job', status: 'retired', reason: 'Replaced.' }], agents: [] },
+  });
+  assert.equal(jobOf(out, 'alpha', 'old-report').state, 'superseded');
+  assert.match(jobOf(out, 'alpha', 'old-report').reason, /old report v2/);
+  assert.equal(jobOf(out, 'alpha', 'gone-job').state, 'retired');
+  assert.equal(jobOf(out, 'alpha', 'evening-sweep').state, 'superseded');
+  assert.match(jobOf(out, 'alpha', 'evening-sweep').reason, /same time slot/);
+  assert.equal(out.summary.flagged, 0);
+});
+
+test('uneven runs are not called a rhythm, so they are never flagged', () => {
+  // Bursts of 5-minute runs with multi-day gaps.
+  const t = [];
+  for (const day of [24, 27, 30]) for (let i = 0; i < 4; i++) t.push(et(2026, 11, day, 9, i * 5));
+  const out = run({ registry: [reg('alpha', 'Active')], registryText: REG_TEXT, heartbeats: runs('alpha', 'bursty', t), now: NOW });
+  assert.equal(jobOf(out, 'alpha', 'bursty').state, 'irregular');
+  assert.equal(out.summary.flagged, 0);
+});
+
+test('generic names and date-only heartbeats are handled', () => {
+  const generic = runs('alpha', 'heartbeat', every(et(2026, 11, 28, 6), DAY, 8));
+  const dayOnly = runs('alpha', 'day-job', every(et(2026, 11, 28, 12), DAY, 6), false); // 11/28 .. 12/3
+  // Last run is 12/3 (date only). Late only after the end of that day + 2 days + 30 min.
+  const justInside = run({ registry: [reg('alpha', 'Active')], registryText: REG_TEXT, heartbeats: [...generic, ...dayOnly], now: et(2026, 12, 5, 23, 59) });
+  assert.equal(jobOf(justInside, 'alpha', 'heartbeat'), undefined);
+  assert.equal(jobOf(justInside, 'alpha', 'day-job').state, 'on_time');
+  assert.match(jobOf(justInside, 'alpha', 'day-job').lastRun.et, /date only/);
+  const past = run({ registry: [reg('alpha', 'Active')], registryText: REG_TEXT, heartbeats: dayOnly, now: et(2026, 12, 6, 0, 40) });
+  assert.equal(jobOf(past, 'alpha', 'day-job').state, 'late');
+});
+
+test('the payload carries no secrets, ids or registry contact details', () => {
+  const KEY = 'sk-' + 'live' + '_abcdef0123456789';
+  const text = REG_TEXT.replace('nightly sync, daily', 'nightly sync, key ' + KEY);
+  const out = run({
+    registry: [reg('alpha', 'Active', { how_to_reach: 'SendToAgent 1570e3f7-cf16-4ce5-9d1b-d4036e9e3f87', account: 'owner@example.com' })],
+    registryText: text, heartbeats: runs('alpha', 'nightly-sync', every(et(2026, 11, 28, 6), DAY, 7)), now: NOW,
+  });
+  const raw = JSON.stringify(out);
+  for (const bad of [KEY, '1570e3f7', 'SendToAgent', 'owner@example.com', 'Bearer', 'password', 'how_to_reach']) {
+    assert.ok(!raw.includes(bad), 'payload leaks ' + bad);
+  }
+  assert.deepEqual(Object.keys(out.agents[0]).sort(), ['jobs', 'name', 'registryRoutines', 'registryStatus', 'state']);
+});
+
+// ---- the running app --------------------------------------------------------
+
+const PASS = require('crypto').randomBytes(12).toString('hex');
+
+function seed(dbPath) {
+  const s = new BrainStore(dbPath);
+  const registry = [
+    '# Agent Registry', '', '## Swarm directory', '',
+    '| Nickname | Official title | Platform | Heartbeats | Status |', '|---|---|---|---|---|',
+    '| alpha | Builder | Pool | `Heartbeats/Pool/alpha/` | 🟢 Active |',
+    '| bravo | Reader | Pool | `Heartbeats/Pool/bravo/` | 🟢 Active |',
+    '| charlie | Old | Pool | `Heartbeats/Pool/charlie/` | 🔴 Retired 2026-12-04 |',
+    '', REG_TEXT, '',
+  ].join('\n');
+  s.putDoc('03 - Agents/Agent Registry.md', registry, { updatedBy: 'seed' });
+  s.putDoc('03 - Agents/Coordination/Task Board.md', [
+    '# Task Board', '', '## Inbox', '', '| Task ID | Title | Agent | Priority | Deadline | Created |', '|---|---|---|---|---|---|', '',
+    '## In Progress', '', '| Task ID | Title | Agent | Started | Deadline |', '|---|---|---|---|---|', '',
+    '## Blocked', '', '| Task ID | Title | Agent | Blocked Since | Reason |', '|---|---|---|---|---|', '',
+    '## Done', '', '| Task ID | Title | Agent | Completed | Output |', '|---|---|---|---|---|', '',
+  ].join('\n'), { updatedBy: 'seed' });
+  const now = Date.now();
+  const put = (agent, job, times) => {
+    for (const ms of times) {
+      const f = stamp(ms).replace('T', '-').replace(':', '-') + '-' + job + '.md';
+      s.putDoc('08 - QA-and-Monitoring/Heartbeats/Pool/' + agent + '/' + f, '---\nstatus: ok\n---\nok\n', { updatedBy: agent });
+    }
+  };
+  // alpha: a daily job that went quiet 3 days ago (late), an hourly job that is current, and a learning job.
+  put('alpha', 'nightly-sync', every(now - 10 * DAY, DAY, 8));
+  put('alpha', 'steady-check', every(now - 70 * HOUR, HOUR, 71));
+  put('alpha', 'brand-new-job', [now - 2 * DAY - 7 * HOUR, now - DAY - 7 * HOUR]);
+  put('bravo', 'one-off', [now - 3 * DAY]);
+  put('charlie', 'dead-job', every(now - 12 * DAY, DAY, 6));
+  s.close();
+}
+
+async function waitFor(fn, ms, label) {
+  const end = Date.now() + ms;
+  let last;
+  while (Date.now() < end) {
+    try { last = await fn(); if (last) return last; } catch (e) { last = e; }
+    await new Promise(r => setTimeout(r, 120));
+  }
+  throw new Error('timed out: ' + label + ' ' + (last && last.message ? last.message : ''));
+}
+
+async function boot() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-cadence-'));
+  const dbPath = path.join(dir, 'brain.db');
+  seed(dbPath);
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const base = 'http://127.0.0.1:' + port;
+  const child = spawn(process.execPath, ['index.js'], {
+    cwd: ROOT,
+    env: {
+      ...process.env, PORT: String(port), BIND_HOST: '127.0.0.1', BRAIN_DB_PATH: dbPath, OVERCLAW_DATA_DIR: path.join(dir, 'data'),
+      VAULT_PATH: path.join(dir, 'vault'), OPENCLAW_API_TOKEN: '', OPENCLAW_GATEWAY_URL: '',
+      OVERCLAW_ADMIN_USER: 'test-admin', OVERCLAW_ADMIN_PASS: PASS, MCP_API_KEY: '',
+    },
+    stdio: 'ignore',
+  });
+  await waitFor(async () => (await fetch(base + '/status')).status === 200, 30000, 'server');
+  const cookie = await waitFor(async () => {
+    const r = await fetch(base + '/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'test-admin', password: PASS }),
+    });
+    return r.ok ? (r.headers.get('set-cookie') || '').split(';')[0] : null;
+  }, 10000, 'login');
+  return { dir, base, child, cookie, H: { headers: { cookie } }, stop() { child.kill(); fs.rmSync(dir, { recursive: true, force: true }); } };
+}
+
+test('GET /api/swarm/cadence is login gated, read-only and reports the seeded jobs', { timeout: 60000 }, async () => {
+  const srv = await boot();
+  try {
+    assert.equal((await fetch(srv.base + '/api/swarm/cadence')).status, 401);
+    const post = await fetch(srv.base + '/api/swarm/cadence', { ...srv.H, method: 'POST' });
+    assert.ok([404, 405].includes(post.status), 'POST status ' + post.status);
+    const r = await fetch(srv.base + '/api/swarm/cadence', srv.H);
+    assert.equal(r.status, 200);
+    const d = await r.json();
+    assert.equal(d.timezone, 'America/New_York');
+    assert.equal(d.rules.windowDays, 14);
+    const by = n => d.agents.find(a => a.name === n);
+    const job = (a, j) => by(a).jobs.find(x => x.job === j);
+    assert.equal(job('alpha', 'nightly sync').state, 'late');
+    assert.equal(job('alpha', 'steady check').state, 'on_time');
+    assert.equal(job('alpha', 'brand new job').state, 'learning');
+    assert.equal(by('bravo').state, 'on_demand');
+    assert.equal(by('charlie').state, 'retired');
+    assert.deepEqual(by('charlie').jobs, []);
+    assert.equal(d.summary.flagged, 1);
+    assert.equal(d.flags[0].job, 'nightly sync');
+    const one = await (await fetch(srv.base + '/api/swarm/cadence?agent=ALPHA', srv.H)).json();
+    assert.deepEqual(one.agents.map(a => a.name), ['alpha']);
+    assert.equal(one.filteredTo, 'alpha');
+    const raw = JSON.stringify(d);
+    assert.ok(!/token|secret|password|bearer/i.test(raw));
+  } finally { srv.stop(); }
+});
+
+function ratio(fg, bg) {
+  const f = parseColor(fg); const b = parseColor(bg);
+  return f && b ? contrast(composite(f, b), b) : null;
+}
+
+test('cadence panel: content, AA contrast in every theme, and 390px phone layout', {
+  timeout: 240000, skip: !CHROME && 'Chrome is not installed',
+}, async () => {
+  const puppeteer = require('puppeteer-core');
+  const srv = await boot();
+  let browser;
+  try {
+    browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] });
+    const [cName, cValue] = srv.cookie.split('=');
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push('pageerror: ' + e.message));
+    await page.setCookie({ name: cName, value: cValue, url: srv.base });
+
+    async function open(url) {
+      await page.goto(srv.base + url, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => { const r = document.getElementById('cadence-root'); return r && r.getAttribute('data-ready') === '1'; }, { timeout: 20000 });
+    }
+
+    // Swarm overview and agent page both show cadence, last run, next due and state.
+    await open('/swarm');
+    const swarm = await page.$eval('#cadence-root', n => ({
+      text: n.innerText, heads: [...n.querySelectorAll('thead th')].map(t => t.textContent), late: n.querySelectorAll('.cd-pill.cd-late').length,
+    }));
+    for (const h of ['Job', 'State', 'Expected cadence', 'Last run (ET)', 'Next due (ET)']) assert.ok(swarm.heads.includes(h), h);
+    assert.ok(swarm.late >= 1);
+    assert.match(swarm.text, /nightly sync/);
+    assert.match(swarm.text, /On time/);
+    assert.match(swarm.text, / ET/);
+    await open('/agent?name=alpha');
+    const agentText = await page.$eval('#cadence-root', n => n.innerText);
+    assert.match(agentText, /steady check/);
+    assert.match(agentText, /Late/);
+    await open('/agent?name=bravo');
+    assert.match(await page.$eval('#cadence-root', n => n.innerText), /On demand/);
+
+    // WCAG AA: every text node in the panel against its real background, in every theme.
+    const sample = () => page.evaluate(() => {
+      function bgOf(node) {
+        const layers = [];
+        for (let n = node; n; n = n.parentElement) {
+          const c = getComputedStyle(n).backgroundColor;
+          layers.push(c);
+          if (/^rgb\(/.test(c) || /^rgba\(.*,\s*1\)$/.test(c)) break;
+        }
+        return layers.reverse();
+      }
+      const out = [];
+      const root = document.getElementById('cadence-root');
+      root.querySelectorAll('*').forEach(n => {
+        const own = [...n.childNodes].some(c => c.nodeType === 3 && c.textContent.trim());
+        if (!own) return;
+        const cs = getComputedStyle(n);
+        if (cs.visibility === 'hidden' || cs.display === 'none') return;
+        if (n.closest('details:not([open])') && !n.matches('summary') && !n.closest('summary')) return;
+        out.push({ text: n.textContent.trim().slice(0, 30), color: cs.color, layers: bgOf(n), size: parseFloat(cs.fontSize) });
+      });
+      return out;
+    });
+    function flatten(layers) {
+      let bg = parseColor('rgb(0,0,0)');
+      for (const l of layers) { const c = parseColor(l); if (c) bg = composite(c, bg); }
+      return bg;
+    }
+    for (const t of THEMES) {
+      await open('/swarm?theme=' + t);
+      const nodes = await sample();
+      assert.ok(nodes.length > 15, t + ' sampled ' + nodes.length);
+      for (const n of nodes) {
+        const bg = flatten(n.layers);
+        const fg = parseColor(n.color);
+        const r = contrast(composite(fg, bg), bg);
+        assert.ok(r >= AA_TEXT, `${t}: "${n.text}" contrast ${r && r.toFixed(2)} (${n.color} on ${JSON.stringify(n.layers)})`);
+      }
+      // Open the collapsed sections too, then re-check.
+      await page.$$eval('#cadence-root details', ds => ds.forEach(d => { d.open = true; }));
+      for (const n of await sample()) {
+        const bg = flatten(n.layers);
+        const r = contrast(composite(parseColor(n.color), bg), bg);
+        assert.ok(r >= AA_TEXT, `${t} (expanded): "${n.text}" contrast ${r && r.toFixed(2)}`);
+      }
+    }
+
+    // 390px: no sideways scroll, the panel and its rows fit, summary controls are tappable.
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    for (const u of ['/swarm', '/agent?name=alpha']) {
+      await open(u);
+      await page.$$eval('#cadence-root details', ds => ds.forEach(d => { d.open = true; }));
+      const fit = await page.evaluate(() => {
+        const vw = window.innerWidth;
+        const root = document.getElementById('cadence-root');
+        const panel = root.querySelector('.cd-panel').getBoundingClientRect();
+        const over = [];
+        root.querySelectorAll('*').forEach(n => {
+          const r = n.getBoundingClientRect();
+          if (r.width && (r.right > vw + 0.5 || r.left < -0.5)) over.push(n.className || n.tagName);
+        });
+        const sums = [...root.querySelectorAll('summary')].map(s => s.getBoundingClientRect().height);
+        return { vw, docW: document.documentElement.scrollWidth, left: panel.left, right: panel.right, over, minSummary: Math.min(...sums), stacked: getComputedStyle(root.querySelector('.cd-row')).display };
+      });
+      assert.ok(fit.docW <= fit.vw, `${u} page scrolls sideways: ${fit.docW} > ${fit.vw}`);
+      assert.ok(fit.left >= 0 && fit.right <= fit.vw + 0.5, `${u} panel ${fit.left}..${fit.right}`);
+      assert.deepEqual(fit.over, [], `${u} overflow ${fit.over}`);
+      assert.ok(fit.minSummary >= 24, `${u} summary height ${fit.minSummary}`);
+      assert.equal(fit.stacked, 'block', u + ' rows stack on a phone');
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    if (browser) await browser.close();
+    srv.stop();
+  }
+});
