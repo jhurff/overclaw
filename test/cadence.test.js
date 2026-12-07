@@ -244,6 +244,8 @@ test('retired-job policy and renamed jobs are not flagged', () => {
   const hb = [
     ...runs('alpha', 'old-report', stale),
     ...runs('alpha', 'gone-job', stale),
+    // listed first on purpose: a one-run job at the same hour must not be named the successor when a renamed job exists
+    ...runs('alpha', 'unrelated-once', [et(2026, 12, 6, 6, 5)]),
     // old-report came back under a longer name that first ran after its last run
     ...runs('alpha', 'old-report-v2', every(et(2026, 12, 2, 6), DAY, 6)),
     // another job replaced at the same time of day under an unrelated name
