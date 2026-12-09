@@ -1,4 +1,10 @@
 const express = require('express');
+
+// Public demo mode (DEMO_MODE=true): sample data only, read-only, see lib/demoMode.js.
+// Runs before anything else loads so no real config, database or token is picked up.
+const demo = process.env.DEMO_MODE === 'true' ? require('./lib/demoMode') : null;
+if (demo) demo.prepareEnv();
+
 const path = require('path');
 const { exec, execFileSync } = require('child_process');
 const os = require('os');
@@ -145,6 +151,7 @@ app.set('views', path.join(__dirname, 'views'));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.json({ limit: '256kb' }));
 app.use(express.urlencoded({ extended: false, limit: '16kb' }));
+if (demo) demo.attach(app, { brainStore });
 // Tailscale Serve and other local proxies terminate HTTPS on loopback.
 app.set('trust proxy', 'loopback');
 
@@ -3192,7 +3199,7 @@ const security = registerSecurityRoutes(app, {
     return { instanceNodes: inst.nodes || [], registry, heartbeats, operator: inst.operatorName || null };
   },
 });
-if (securityStore) {
+if (securityStore && !demo) {
   // Discovery and a daily snapshot at start, then every 6 hours. Probes only
   // touch enabled assets with an https URL, read-only.
   const reloadCatalog = () => {
@@ -3221,6 +3228,11 @@ if (securityStore) {
 // ---------------------------------------------------------------------------
 // Start the server
 const bindHost = process.env.BIND_HOST || ocConfig.bindHost || '127.0.0.1';
-app.listen(port, bindHost, () => {
-  console.log(`OverClaw running at http://${bindHost}:${port}`);
-});
+// Started directly (node index.js) it listens; required by a serverless entry
+// (api/index.js) it just exports the Express app.
+if (require.main === module) {
+  app.listen(port, bindHost, () => {
+    console.log(`OverClaw running at http://${bindHost}:${port}`);
+  });
+}
+module.exports = app;

@@ -8,31 +8,31 @@
             <li><a href="/tasks/standing" class="<%= typeof currentPath !== 'undefined' && currentPath === '/tasks/standing' ? 'active' : '' %>"><span class="icon">⏱️</span>Standing Tasks</a></li>
             <li><a href="/activity"    class="<%= typeof currentPath !== 'undefined' && currentPath === '/activity'    ? 'active' : '' %>"><span class="icon">📡</span>Feed</a></li>
             <li><a href="/vault/graph" class="<%= typeof currentPath !== 'undefined' && currentPath === '/vault/graph' ? 'active' : '' %>"><span class="icon">🕸️</span>Graph</a></li>
-            <li><a href="/security"    class="<%= typeof currentPath !== 'undefined' && (currentPath === '/security' || currentPath === '/security/vault') ? 'active' : '' %>"><span class="icon">🔒</span>Security</a></li>
-            <li><a href="/gap-atlas"   class="<%= typeof currentPath !== 'undefined' && currentPath === '/gap-atlas'   ? 'active' : '' %>"><span class="icon">🗺️</span>GAP Atlas</a></li>
-            <li><a href="/lineage"     class="<%= typeof currentPath !== 'undefined' && currentPath === '/lineage'     ? 'active' : '' %>"><span class="icon">🧬</span>Lineage</a></li>
+            <% if (!locals.demoMode) { %><li><a href="/security"    class="<%= typeof currentPath !== 'undefined' && (currentPath === '/security' || currentPath === '/security/vault') ? 'active' : '' %>"><span class="icon">🔒</span>Security</a></li><% } %>
+            <% if (!locals.demoMode) { %><li><a href="/gap-atlas"   class="<%= typeof currentPath !== 'undefined' && currentPath === '/gap-atlas'   ? 'active' : '' %>"><span class="icon">🗺️</span>GAP Atlas</a></li><% } %>
+            <% if (!locals.demoMode) { %><li><a href="/lineage"     class="<%= typeof currentPath !== 'undefined' && currentPath === '/lineage'     ? 'active' : '' %>"><span class="icon">🧬</span>Lineage</a></li><% } %>
         </ul>
         <div class="nav-group-title">Roster</div>
         <ul>
             <li><a href="/agents"          class="<%= typeof currentPath !== 'undefined' && currentPath === '/agents'          ? 'active' : '' %>"><span class="icon">🤖</span>Agents</a></li>
-            <li><a href="/tools"           class="<%= typeof currentPath !== 'undefined' && currentPath === '/tools'           ? 'active' : '' %>"><span class="icon">🛠️</span>Tools & Models</a></li>
+            <% if (!locals.demoMode) { %><li><a href="/tools"           class="<%= typeof currentPath !== 'undefined' && currentPath === '/tools'           ? 'active' : '' %>"><span class="icon">🛠️</span>Tools & Models</a></li><% } %>
             <li><a href="/nodes"           class="<%= typeof currentPath !== 'undefined' && currentPath === '/nodes'           ? 'active' : '' %>"><span class="icon">🖥️</span>Nodes</a></li>
-            <li><a href="/scheduled-tasks" class="<%= typeof currentPath !== 'undefined' && currentPath === '/scheduled-tasks' ? 'active' : '' %>"><span class="icon">🔁</span>Scheduled Tasks</a></li>
+            <% if (!locals.demoMode) { %><li><a href="/scheduled-tasks" class="<%= typeof currentPath !== 'undefined' && currentPath === '/scheduled-tasks' ? 'active' : '' %>"><span class="icon">🔁</span>Scheduled Tasks</a></li><% } %>
         </ul>
         <div class="nav-group-title">Settings</div>
         <ul>
-            <li><a href="/settings/agent-pings" class="<%= typeof currentPath !== 'undefined' && currentPath === '/settings/agent-pings' ? 'active' : '' %>"><span class="icon">📣</span>Agent Pings</a></li>
+            <% if (!locals.demoMode) { %><li><a href="/settings/agent-pings" class="<%= typeof currentPath !== 'undefined' && currentPath === '/settings/agent-pings' ? 'active' : '' %>"><span class="icon">📣</span>Agent Pings</a></li><% } %>
             <li><a href="/settings/themes" class="<%= typeof currentPath !== 'undefined' && currentPath === '/settings/themes' ? 'active' : '' %>"><span class="icon">◐</span>Themes</a></li>
-            <li><a href="/config" class="<%= typeof currentPath !== 'undefined' && currentPath === '/config' ? 'active' : '' %>"><span class="icon">⚙️</span>Config</a></li>
-            <li><a href="/logs"   class="<%= typeof currentPath !== 'undefined' && currentPath === '/logs'   ? 'active' : '' %>"><span class="icon">📜</span>Logs</a></li>
-            <li><a href="/debug"  class="<%= typeof currentPath !== 'undefined' && currentPath === '/debug'  ? 'active' : '' %>"><span class="icon">🐛</span>Debug</a></li>
+            <% if (!locals.demoMode) { %><li><a href="/config" class="<%= typeof currentPath !== 'undefined' && currentPath === '/config' ? 'active' : '' %>"><span class="icon">⚙️</span>Config</a></li><% } %>
+            <% if (!locals.demoMode) { %><li><a href="/logs"   class="<%= typeof currentPath !== 'undefined' && currentPath === '/logs'   ? 'active' : '' %>"><span class="icon">📜</span>Logs</a></li><% } %>
+            <% if (!locals.demoMode) { %><li><a href="/debug"  class="<%= typeof currentPath !== 'undefined' && currentPath === '/debug'  ? 'active' : '' %>"><span class="icon">🐛</span>Debug</a></li><% } %>
         </ul>
         <div class="nav-group-title">Resources</div>
         <ul>
-            <li><a href="/docs" class="<%= typeof currentPath !== 'undefined' && currentPath === '/docs' ? 'active' : '' %>"><span class="icon">📚</span>Docs</a></li>
-            <li><a href="/releases" class="<%= typeof currentPath !== 'undefined' && currentPath === '/releases' ? 'active' : '' %>"><span class="icon">🚀</span>Releases</a></li>
-            <li><a href="/version" class="<%= typeof currentPath !== 'undefined' && currentPath === '/version' ? 'active' : '' %>"><span class="icon">🏷️</span>Version</a></li>
-            <li><a href="/logout" id="oc-signout"><span class="icon">⏏️</span>Sign out<% if (typeof authUser !== 'undefined' && authUser && authUser.username) { %> <span class="oc-signout-user">(<%= authUser.username %>)</span><% } %></a></li>
+            <% if (!locals.demoMode) { %><li><a href="/docs" class="<%= typeof currentPath !== 'undefined' && currentPath === '/docs' ? 'active' : '' %>"><span class="icon">📚</span>Docs</a></li><% } %>
+            <% if (!locals.demoMode) { %><li><a href="/releases" class="<%= typeof currentPath !== 'undefined' && currentPath === '/releases' ? 'active' : '' %>"><span class="icon">🚀</span>Releases</a></li><% } %>
+            <% if (!locals.demoMode) { %><li><a href="/version" class="<%= typeof currentPath !== 'undefined' && currentPath === '/version' ? 'active' : '' %>"><span class="icon">🏷️</span>Version</a></li><% } %>
+            <% if (!locals.demoMode) { %><li><a href="/logout" id="oc-signout"><span class="icon">⏏️</span>Sign out<% if (typeof authUser !== 'undefined' && authUser && authUser.username) { %> <span class="oc-signout-user">(<%= authUser.username %>)</span><% } %></a></li><% } %>
         </ul>
     </nav>
 </aside>

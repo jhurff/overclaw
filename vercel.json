@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm ci --omit=dev",
+  "functions": {
+    "api/index.js": {
+      "includeFiles": "{views,public,themes,demo,config,lib,node_modules/better-sqlite3/prebuilds,node_modules/bcrypt/prebuilds}/**"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/api/index"
+    }
+  ]
+}
