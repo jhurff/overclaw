@@ -30,8 +30,24 @@ npm test
 `api/index.js` is a serverless entry that exports the Express app with demo mode forced on, and `vercel.json`
 routes every path to it. Each cold start builds a fresh sample database in `/tmp`, so nothing a visitor does persists.
 
-1. Import the repository in Vercel (framework preset: Other). Install command `npm ci --omit=dev` comes from `vercel.json`.
-2. Add the domain under the project's Domains settings and create the CNAME Vercel shows.
-3. No environment variables are required. Do not add secrets to this project.
+Project settings (Settings > General and Git):
+
+| Setting | Value |
+|---|---|
+| Git repository | jhurff/overclaw |
+| Production branch | `luther/overclaw-demo` (until it is merged) |
+| Root directory | repository root (leave blank) |
+| Framework preset | Other (an auto-detected Express preset is fine; `vercel.json` decides) |
+| Build command | leave empty (there is no build step) |
+| Output directory | leave default |
+| Install command | `npm ci --omit=dev` (set by `vercel.json`) |
+| Node.js version | 22.x |
+| Environment variables | none |
+| Deployment protection | off for Production, so the demo is public |
+
+Then add the domain under Domains and create the CNAME Vercel shows. Do not add secrets to this project.
+
+The bundle can be checked without an account: `npx vercel build` in a copy of the repo (with a stub `.vercel/project.json`)
+produces `.vercel/output/functions/api/index.func`, which starts and serves on a read-only filesystem.
 
 Never set `DEMO_MODE=true` on an instance that holds real data.
