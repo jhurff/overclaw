@@ -10,7 +10,7 @@
     "set-password": "node scripts/set-password.js"
   },
   "devDependencies": {
-    "puppeteer-core": "^24.15.0"
+    "puppeteer-core": "^26.0.0"
   },
   "keywords": [
     "openclaw",
