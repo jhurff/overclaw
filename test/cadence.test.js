@@ -316,6 +316,197 @@ test('the payload carries no secrets, ids or registry contact details', () => {
   assert.deepEqual(Object.keys(out.agents[0]).sort(), ['jobs', 'name', 'registryRoutines', 'registryStatus', 'state']);
 });
 
+// ---- pauses, resume grace, renames ------------------------------------------
+
+function pauseDoc(rows) {
+  return [
+    '# Routine Pauses',
+    '',
+    'Only a row marked Paused or Resumed is a pause record.',
+    '',
+    '| Agent | Job | Status |',
+    '| --- | --- | --- |',
+    ...rows,
+    '',
+  ].join('\n');
+}
+
+test('Routine Pauses.md keeps Paused and Resumed rows and ignores prose', () => {
+  const text = [
+    '# Routine Pauses',
+    '',
+    'Jobs marked Paused are not late. This sentence is not a row.',
+    '',
+    '| Agent | Job | Status |',
+    '| --- | --- | --- |',
+    '| alpha | nightly sync | Paused |',
+    '| alpha | weekday report | Resumed 12/12 6:00 |',
+    '| alpha | weekday report | Paused |',
+    '| alpha | weekday report | Resumed 12/12 6:00 |',
+    '',
+    '## alpha',
+    '- quiet report — Paused',
+    '- **grace check** (alpha): Resumed 12/12 6:00 AM',
+    '- Do not invent a pause row for this Paused sentence',
+    '## Notes',
+    '- this long note is not a real routine at all — Paused',
+  ].join('\n');
+  const rows = cadence.parseRoutinePauses(text, et(2026, 12, 13, 10, 0));
+  assert.deepEqual(rows.map(r => r.agent + '|' + r.job + '|' + r.status), [
+    'alpha|nightly sync|paused',
+    'alpha|weekday report|resumed',
+    'alpha|weekday report|paused',
+    'alpha|weekday report|resumed',
+    'alpha|quiet report|paused',
+    'alpha|grace check|resumed',
+  ]);
+  const resumed = rows.find(r => r.job === 'grace check');
+  assert.equal(resumed.atMs, et(2026, 12, 12, 6, 0));
+  assert.equal(cadence.parsePauseWhen('Resumed 2026-12-12T06:00', NOW), et(2026, 12, 12, 6, 0));
+  assert.equal(cadence.parsePauseWhen('Resumed', NOW), null);
+});
+
+test('paused jobs from Routine Pauses and standing rows are not late, and unlisted jobs are not paused', () => {
+  const now = et(2026, 12, 8, 10, 0);
+  const stale = every(et(2026, 11, 24, 6), DAY, 8); // through Dec 1, would be late
+  const hb = [
+    ...runs('alpha', 'paused-sync', stale),
+    ...runs('alpha', 'standing-poll', stale),
+    ...runs('alpha', 'title-paused', stale),
+    ...runs('alpha', 'open-items', every(et(2026, 11, 24, 15), DAY, 8)),
+    ...runs('alpha', 'shared-name', stale),
+  ];
+  const out = run({
+    registry: [reg('alpha', 'Active'), reg('zulu', 'Active')],
+    registryText: REG_TEXT,
+    heartbeats: hb,
+    now,
+    routinePausesText: pauseDoc([
+      '| alpha | paused sync | Paused |',
+      '| alpha | ghost routine | Paused |',
+      '| zulu | shared name | Paused |',
+    ]),
+    standing: [
+      { taskId: 'T-9', cadence: 'daily', heartbeatJob: 'standing poll', standingStatus: 'paused', agent: 'alpha', title: 'standing poll' },
+      { taskId: 'T-10', cadence: 'daily', heartbeatJob: 'title paused', standingStatus: 'active', agent: 'alpha', title: 'Paused title paused' },
+    ],
+  });
+  assert.equal(jobOf(out, 'alpha', 'paused-sync').state, 'paused');
+  assert.equal(jobOf(out, 'alpha', 'paused-sync').pauseSource, 'routine-pauses');
+  assert.match(jobOf(out, 'alpha', 'paused-sync').reason, /Routine Pauses/);
+  assert.equal(jobOf(out, 'alpha', 'standing-poll').state, 'paused');
+  assert.equal(jobOf(out, 'alpha', 'standing-poll').pauseSource, 'standing');
+  assert.match(jobOf(out, 'alpha', 'standing-poll').reason, /T-9 is paused/);
+  assert.equal(jobOf(out, 'alpha', 'title-paused').state, 'paused');
+  assert.equal(jobOf(out, 'alpha', 'open-items').state, 'late');
+  assert.equal(jobOf(out, 'alpha', 'shared-name').state, 'late');
+  assert.equal(jobOf(out, 'alpha', 'ghost-routine'), undefined);
+  assert.equal(out.summary.jobs.paused, 3);
+  assert.equal(out.paused.length, 3);
+  assert.ok(out.flags.every(f => f.job === 'open items' || f.job === 'shared name'));
+  assert.equal(out.summary.flagged, 2);
+});
+
+test('a dated resume gets one cadence interval of grace, and a resume with no time does not', () => {
+  const stale = every(et(2026, 11, 24, 8), DAY, 8); // last Dec 1 08:00, daily
+  const hb = [
+    ...runs('alpha', 'grace-ok', stale),
+    ...runs('alpha', 'grace-over', stale),
+    ...runs('alpha', 'no-stamp', stale),
+    ...runs('alpha', 'ran-after', every(et(2026, 11, 24, 8), DAY, 14)),
+  ];
+  const now = et(2026, 12, 8, 10, 0);
+  const out = run({
+    registry: [reg('alpha', 'Active')],
+    registryText: REG_TEXT,
+    heartbeats: hb,
+    now,
+    routinePausesText: pauseDoc([
+      '| alpha | grace ok | Paused |',
+      '| alpha | grace ok | Resumed 12/8 6:00 |',
+      '| alpha | grace over | Resumed 12/6 6:00 |',
+      '| alpha | no stamp | Resumed |',
+      '| alpha | ran after | Resumed 12/5 8:00 |',
+    ]),
+  });
+  const within = jobOf(out, 'alpha', 'grace-ok');
+  assert.equal(within.state, 'on_time');
+  assert.match(within.reason, /Resumed/);
+  assert.match(within.reason, /grace runs until/);
+  assert.ok(!out.flags.some(f => f.job === 'grace ok'));
+  const past = jobOf(out, 'alpha', 'grace-over');
+  assert.equal(past.state, 'late');
+  assert.match(past.reason, /Resume grace ended/);
+  assert.ok(out.flags.some(f => f.job === 'grace over'));
+  assert.equal(jobOf(out, 'alpha', 'no-stamp').state, 'late');
+  const ran = jobOf(out, 'alpha', 'ran-after');
+  assert.equal(ran.state, 'on_time');
+  assert.doesNotMatch(ran.reason, /Resume grace ended/);
+  // A standing inactive row does not keep a resumed job paused.
+  const lifted = run({
+    registry: [reg('alpha', 'Active')],
+    registryText: REG_TEXT,
+    heartbeats: runs('alpha', 'grace-ok', stale),
+    now,
+    routinePausesText: pauseDoc(['| alpha | grace ok | Resumed 12/8 6:00 |']),
+    standing: [{ taskId: 'T-1', cadence: 'daily', heartbeatJob: 'grace ok', standingStatus: 'inactive', agent: 'alpha' }],
+  });
+  assert.equal(jobOf(lifted, 'alpha', 'grace-ok').state, 'on_time');
+});
+
+test('a same-slot rename is superseded and a real miss stays late', () => {
+  const now = et(2026, 12, 8, 10, 0);
+  const hb = [
+    ...runs('alpha', 'daily-3-ways', every(et(2026, 11, 24, 6), DAY, 8)),
+    ...runs('alpha', '3-ways', every(et(2026, 12, 2, 6), DAY, 6)),
+    ...runs('alpha', 'daily-digest', every(et(2026, 11, 24, 18), DAY, 8)),
+    ...runs('alpha', 'digest', every(et(2026, 12, 2, 18), DAY, 6)),
+    ...runs('alpha', 'open-items', every(et(2026, 11, 24, 15), DAY, 8)),
+  ];
+  const out = run({
+    registry: [reg('alpha', 'Active')], registryText: REG_TEXT, heartbeats: hb, now,
+  });
+  const old = jobOf(out, 'alpha', 'daily-3-ways');
+  assert.equal(old.state, 'superseded');
+  assert.match(old.reason, /3 ways/);
+  assert.match(old.reason, /same daily slot/);
+  assert.equal(jobOf(out, 'alpha', '3-ways').state, 'on_time');
+  assert.equal(jobOf(out, 'alpha', 'daily-digest').state, 'superseded');
+  assert.match(jobOf(out, 'alpha', 'daily-digest').reason, /digest/);
+  assert.equal(jobOf(out, 'alpha', 'open-items').state, 'late');
+  assert.equal(out.summary.jobs.superseded, 2);
+  assert.equal(out.summary.jobs.late, 1);
+  assert.equal(out.summary.jobs.paused, 0);
+  assert.equal(out.summary.flagged, 1);
+  assert.deepEqual(out.paused, []);
+  assert.deepEqual(out.flags.map(f => f.job), ['open items']);
+});
+
+test('summary counts paused, superseded and late together', () => {
+  const now = et(2026, 12, 8, 10, 0);
+  const hb = [
+    ...runs('alpha', 'paused-sync', every(et(2026, 11, 24, 6), DAY, 8)),
+    ...runs('alpha', 'daily-3-ways', every(et(2026, 11, 24, 7), DAY, 8)),
+    ...runs('alpha', '3-ways', every(et(2026, 12, 2, 7), DAY, 6)),
+    ...runs('alpha', 'open-items', every(et(2026, 11, 24, 15), DAY, 8)),
+  ];
+  const out = run({
+    registry: [reg('alpha', 'Active')],
+    registryText: REG_TEXT,
+    heartbeats: hb,
+    now,
+    routinePausesText: pauseDoc(['| alpha | paused sync | Paused |']),
+  });
+  assert.equal(out.summary.jobs.paused, 1);
+  assert.equal(out.summary.jobs.superseded, 1);
+  assert.equal(out.summary.jobs.late, 1);
+  assert.equal(out.summary.flagged, 1);
+  assert.equal(out.paused.length, 1);
+  assert.equal(out.paused[0].job, 'paused sync');
+  assert.equal(out.flags[0].job, 'open items');
+  assert.equal(jobOf(out, 'alpha', 'daily-3-ways').state, 'superseded');
+});
+
 // ---- the running app --------------------------------------------------------
 
 const PASS = require('crypto').randomBytes(12).toString('hex');
@@ -333,9 +524,32 @@ function seed(dbPath) {
   s.putDoc('03 - Agents/Agent Registry.md', registry, { updatedBy: 'seed' });
   s.putDoc('03 - Agents/Coordination/Task Board.md', [
     '# Task Board', '', '## Inbox', '', '| Task ID | Title | Agent | Priority | Deadline | Created |', '|---|---|---|---|---|---|', '',
-    '## In Progress', '', '| Task ID | Title | Agent | Started | Deadline |', '|---|---|---|---|---|', '',
+    '## In Progress', '', '| Task ID | Title | Agent | Started | Deadline |', '|---|---|---|---|---|',
+    '| [TASK-20261212-002](Tasks/TASK-20261212-002.md) | poller watch | alpha | 2026-12-01 | |', '',
     '## Blocked', '', '| Task ID | Title | Agent | Blocked Since | Reason |', '|---|---|---|---|---|', '',
     '## Done', '', '| Task ID | Title | Agent | Completed | Output |', '|---|---|---|---|---|', '',
+  ].join('\n'), { updatedBy: 'seed' });
+  s.putDoc('03 - Agents/Coordination/Tasks/TASK-20261212-002.md', [
+    '---',
+    'type: standing',
+    'standing_status: paused',
+    'cadence: daily',
+    'heartbeat_job: poller watch',
+    'title: "poller watch"',
+    '---',
+    '',
+    'Marked paused.',
+    '',
+  ].join('\n'), { updatedBy: 'seed' });
+  s.putDoc('03 - Agents/Coordination/Routine Pauses.md', [
+    '# Routine Pauses',
+    '',
+    '| Agent | Job | Status |',
+    '| --- | --- | --- |',
+    '| alpha | quiet report | Paused |',
+    '| alpha | ghost routine | Paused |',
+    '',
+    'Only listed jobs are paused.',
   ].join('\n'), { updatedBy: 'seed' });
   const now = Date.now();
   const put = (agent, job, times) => {
@@ -348,6 +562,10 @@ function seed(dbPath) {
   put('alpha', 'nightly-sync', every(now - 10 * DAY, DAY, 8));
   put('alpha', 'steady-check', every(now - 70 * HOUR, HOUR, 71));
   put('alpha', 'brand-new-job', [now - 2 * DAY - 7 * HOUR, now - DAY - 7 * HOUR]);
+  put('alpha', 'quiet-report', every(now - 10 * DAY, DAY, 8));
+  put('alpha', 'poller-watch', every(now - 6 * DAY, DAY, 7));
+  put('alpha', 'daily-3-ways', every(now - 12 * DAY, DAY, 6));
+  put('alpha', '3-ways', every(now - 5 * DAY, DAY, 6));
   put('bravo', 'one-off', [now - 3 * DAY]);
   put('charlie', 'dead-job', every(now - 12 * DAY, DAY, 6));
   s.close();
@@ -405,10 +623,22 @@ test('GET /api/swarm/cadence is login gated, read-only and reports the seeded jo
     assert.equal(job('alpha', 'nightly sync').state, 'late');
     assert.equal(job('alpha', 'steady check').state, 'on_time');
     assert.equal(job('alpha', 'brand new job').state, 'learning');
+    assert.equal(job('alpha', 'quiet report').state, 'paused');
+    assert.equal(job('alpha', 'quiet report').pauseSource, 'routine-pauses');
+    assert.equal(job('alpha', 'poller watch').state, 'paused');
+    assert.equal(job('alpha', 'poller watch').pauseSource, 'standing');
+    assert.equal(job('alpha', 'daily 3 ways').state, 'superseded');
+    assert.equal(job('alpha', '3 ways').state, 'on_time');
+    assert.equal(job('alpha', 'ghost routine'), undefined);
     assert.equal(by('bravo').state, 'on_demand');
     assert.equal(by('charlie').state, 'retired');
     assert.deepEqual(by('charlie').jobs, []);
+    assert.equal(d.summary.jobs.late, 1);
+    assert.equal(d.summary.jobs.paused, 2);
+    assert.equal(d.summary.jobs.superseded, 1);
     assert.equal(d.summary.flagged, 1);
+    assert.equal(d.paused.length, 2);
+    assert.deepEqual(d.paused.map(p => p.job).sort(), ['poller watch', 'quiet report']);
     assert.equal(d.flags[0].job, 'nightly sync');
     const one = await (await fetch(srv.base + '/api/swarm/cadence?agent=ALPHA', srv.H)).json();
     assert.deepEqual(one.agents.map(a => a.name), ['alpha']);
@@ -452,10 +682,21 @@ test('cadence panel: content, AA contrast in every theme, and 390px phone layout
     assert.match(swarm.text, /nightly sync/);
     assert.match(swarm.text, /On time/);
     assert.match(swarm.text, / ET/);
+    assert.match(swarm.text, /1 late/);
+    assert.match(swarm.text, /2 paused/);
+    assert.match(swarm.text, /1 superseded/);
+    assert.match(swarm.text, /Read-only/);
+    const pausedJobs = await page.$$eval('#cadence-root .cd-paused-job', ns => ns.map(n => n.textContent));
+    assert.deepEqual(pausedJobs.slice().sort(), ['poller watch', 'quiet report']);
     await open('/agent?name=alpha');
     const agentText = await page.$eval('#cadence-root', n => n.innerText);
     assert.match(agentText, /steady check/);
     assert.match(agentText, /Late/);
+    assert.match(agentText, /2 paused/);
+    assert.match(agentText, /Read-only/);
+    assert.match(agentText, /quiet report/);
+    const agentPaused = await page.$$eval('#cadence-root .cd-paused-job', ns => ns.map(n => n.textContent));
+    assert.deepEqual(agentPaused.slice().sort(), ['poller watch', 'quiet report']);
     await open('/agent?name=bravo');
     assert.match(await page.$eval('#cadence-root', n => n.innerText), /On demand/);
 

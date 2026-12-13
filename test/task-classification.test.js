@@ -79,6 +79,19 @@ test('cadence frontmatter infers standing ahead of the title', () => {
   assert.equal(info.standingStatus, 'inactive');
 });
 
+test('explicit standing_status paused stays inactive and marked even when the last run is recent', () => {
+  const info = classifyTask({
+    title: 'daily poller',
+    frontmatter: { type: 'standing', standing_status: 'paused', cadence: 'daily', heartbeat_job: 'poller' },
+    body: notesOn(['2026-11-14']),
+    now: NOW,
+  });
+  assert.equal(info.type, 'standing');
+  assert.equal(info.standingStatus, 'inactive');
+  assert.equal(info.pauseMark, true);
+  assert.equal(info.heartbeatJob, 'poller');
+});
+
 test('explicit standing_status scheduled is kept', () => {
   const info = classifyTask({
     title: 'monthly license sweep',

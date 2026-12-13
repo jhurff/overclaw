@@ -91,14 +91,55 @@
     return wrap;
   }
 
+  function visibleCounts(d) {
+    var counts = { late: 0, on_time: 0, learning: 0, paused: 0, superseded: 0 };
+    var onDemand = 0;
+    (d.agents || []).forEach(function (a) {
+      if (a.state === 'on_demand') onDemand += 1;
+      (a.jobs || []).forEach(function (j) {
+        if (counts[j.state] != null) counts[j.state] += 1;
+      });
+    });
+    counts.onDemand = onDemand;
+    return counts;
+  }
+
   function summaryLine(d) {
-    var j = d.summary.jobs;
+    var c = visibleCounts(d);
     return [
-      d.summary.flagged + ' late',
-      j.on_time + ' on time',
-      j.learning + ' learning',
-      d.summary.agents.on_demand + ' on-demand agents',
+      c.late + ' late',
+      c.paused + ' paused',
+      c.superseded + ' superseded',
+      c.on_time + ' on time',
+      c.learning + ' learning',
+      c.onDemand + ' on-demand agents',
     ].join(' \u00B7 ');
+  }
+
+  function pausedList(d, single) {
+    var items = [];
+    (d.agents || []).forEach(function (a) {
+      (a.jobs || []).forEach(function (j) {
+        if (j.state === 'paused') items.push({ agent: a.name, job: j.job, reason: j.reason || '' });
+      });
+    });
+    if (!items.length) return null;
+    var box = el('div', 'cd-paused');
+    box.appendChild(el('h3', 'cd-sub', items.length + ' paused'));
+    box.appendChild(el('p', 'cd-none', 'Read-only. Paused jobs are not flagged late.'));
+    var ul = el('ul', 'cd-paused-list');
+    items.forEach(function (p) {
+      var li = el('li');
+      if (!single) {
+        li.appendChild(el('span', 'cd-paused-agent', p.agent));
+        li.appendChild(document.createTextNode(' \u00B7 '));
+      }
+      li.appendChild(el('span', 'cd-paused-job', p.job));
+      if (p.reason) li.appendChild(document.createTextNode(' \u2014 ' + p.reason));
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+    return box;
   }
 
   function render(root, d, opts) {
@@ -120,14 +161,16 @@
     how.appendChild(ul);
     panel.appendChild(how);
 
+    var single = !!opts.agent;
     if (d.flags.length) {
       var fl = el('div', 'cd-flags');
       fl.appendChild(el('h3', 'cd-sub', d.flags.length + ' late ' + (d.flags.length === 1 ? 'job' : 'jobs')));
       panel.appendChild(fl);
     }
+    var pausedBox = pausedList(d, single);
+    if (pausedBox) panel.appendChild(pausedBox);
 
     var agents = d.agents.slice();
-    var single = !!opts.agent;
     var quiet = [];
     agents.forEach(function (a) {
       var shown = a.jobs.filter(function (j) { return j.state !== 'learning' && j.state !== 'on_demand'; });
