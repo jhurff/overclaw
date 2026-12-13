@@ -430,10 +430,12 @@ test('a dated resume gets one cadence interval of grace, and a resume with no ti
     ]),
   });
   const within = jobOf(out, 'alpha', 'grace-ok');
-  assert.equal(within.state, 'on_time');
+  assert.equal(within.state, 'resumed');
+  assert.ok(within.graceUntil && within.graceUntil.ms);
   assert.match(within.reason, /Resumed/);
   assert.match(within.reason, /grace runs until/);
   assert.ok(!out.flags.some(f => f.job === 'grace ok'));
+  assert.ok(out.paused.some(p => p.job === 'grace ok' && p.state === 'resumed'));
   const past = jobOf(out, 'alpha', 'grace-over');
   assert.equal(past.state, 'late');
   assert.match(past.reason, /Resume grace ended/);
@@ -451,7 +453,7 @@ test('a dated resume gets one cadence interval of grace, and a resume with no ti
     routinePausesText: pauseDoc(['| alpha | grace ok | Resumed 12/8 6:00 |']),
     standing: [{ taskId: 'T-1', cadence: 'daily', heartbeatJob: 'grace ok', standingStatus: 'inactive', agent: 'alpha' }],
   });
-  assert.equal(jobOf(lifted, 'alpha', 'grace-ok').state, 'on_time');
+  assert.equal(jobOf(lifted, 'alpha', 'grace-ok').state, 'resumed');
 });
 
 test('a same-slot rename is superseded and a real miss stays late', () => {

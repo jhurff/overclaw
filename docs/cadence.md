@@ -10,7 +10,7 @@ Read-only endpoint: `GET /api/swarm/cadence` (login or bearer key, same as the r
 2. **Window:** the last 14 days. Two heartbeats under a minute apart count as one run.
 3. **Expected interval:** the median gap between runs in the window. A job needs at least 3 runs on 3 different days. With fewer it is `learning` and is never flagged.
 4. **Standing-row override:** a Task Board standing task with a `heartbeat_job` and a `cadence` (`daily`, `weekdays`, `weekly`, `monthly` or a cron string) replaces the measured interval. An `inactive` standing row, or a standing row marked Paused (`standing_status: paused`, or the word Paused in the title), pauses the job (`paused`).
-5. **Routine pauses:** `03 - Agents/Coordination/Routine Pauses.md` is the other pause list. A table or bullet that marks a job Paused pauses that job. A row marked `Resumed` with a date or timestamp (for example `Resumed 12/12` or `Resumed 2026-12-12T06:00`) gets one full cadence interval of grace after that time. Inside the grace window the job is not late. After the window, with no run, it is late. A resume with no time does not add grace. Rows that do not say Paused or Resumed are ignored, and a listed job with no heartbeat series does not create a pause row.
+5. **Routine pauses:** `03 - Agents/Coordination/Routine Pauses.md` is the other pause list. A table or bullet that marks a job Paused pauses that job. A row marked `Resumed` with a date or timestamp (for example `Resumed 12/12` or `Resumed 2026-12-12T06:00`) gets one full cadence interval of grace after that time. Inside the grace window the job is `resumed` (not late) and carries `graceUntil`. After the window, with no run, it is late. A resume with no time does not add grace. Rows that do not say Paused or Resumed are ignored, and a listed job with no heartbeat series does not create a pause row. A missing pauses doc sets `pausesAvailable: false` and keeps current behavior.
 6. **Weekdays:** a job that skipped every weekend in the window, with runs on both sides of a weekend, keeps a weekday rhythm. Saturdays and Sundays (America/New_York) do not count toward its interval or its lateness. Resume grace uses that same clock.
 7. **Late:** the last run is older than 2 x the expected interval plus 30 minutes, and any resume grace has ended. Nothing else is flagged.
 8. **Uneven** runs (the longest gaps are more than 3 x the median plus 30 minutes) are not called a rhythm and are not flagged.
@@ -26,9 +26,9 @@ Read-only endpoint: `GET /api/swarm/cadence` (login or bearer key, same as the r
 
 ## States
 
-`on_time`, `late`, `learning`, `on_demand`, `uneven` (reported as `irregular`), `superseded`, `paused`, `retired`. A late job carries its evidence: the expected cadence and its source, the last six runs with times (ET) and file names, and the rule that made it late.
+`on_time`, `late`, `learning`, `on_demand`, `uneven` (reported as `irregular`), `superseded`, `paused`, `resumed`, `retired`. A late job carries its evidence: the expected cadence and its source, the last six runs with times (ET) and file names, and the rule that made it late.
 
-`summary.jobs` counts `late`, `paused` and `superseded` (and the other states). `summary.flagged` is the late count. `paused` is a read-only list of paused jobs (`agent`, `job`, `reason`, `source`). The same count and list are shown on `/swarm` and on each agent page. Nothing in the panel changes a pause.
+`summary.jobs` counts `late`, `paused`, `resumed` and `superseded` (and the other states). `summary.flagged` is the late count. `paused` is a read-only list of paused and resume-grace jobs (`agent`, `job`, `state`, `reason`, `source`, `since`, `graceUntil`). The same count and list are shown on `/swarm` and on each agent page. Nothing in the panel changes a pause.
 
 ## Payload
 

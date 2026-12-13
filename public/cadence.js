@@ -12,6 +12,7 @@
     irregular: { label: 'Uneven', glyph: '~' },
     superseded: { label: 'Replaced', glyph: '\u21AA' },
     paused: { label: 'Paused', glyph: '\u23F8' },
+    resumed: { label: 'Resume grace', glyph: '\u23F1' },
     retired: { label: 'Retired', glyph: '\u2715' },
     active: { label: 'Active', glyph: '\u2713' },
     inactive: { label: 'Not active', glyph: '\u2715' },
@@ -70,7 +71,7 @@
       var n = el('td', null, j.nextDue ? j.nextDue.et : '\u2014'); n.setAttribute('data-label', 'Next due (ET)'); tr.appendChild(n);
       body.appendChild(tr);
       var why = j.reason;
-      if (why && (j.state === 'late' || j.state === 'irregular' || j.state === 'superseded' || j.state === 'paused' || j.state === 'learning')) {
+      if (why && (j.state === 'late' || j.state === 'irregular' || j.state === 'superseded' || j.state === 'paused' || j.state === 'resumed' || j.state === 'learning')) {
         var er = el('tr', 'cd-why');
         var ec = el('td', null, null);
         ec.colSpan = 5;
@@ -92,7 +93,7 @@
   }
 
   function visibleCounts(d) {
-    var counts = { late: 0, on_time: 0, learning: 0, paused: 0, superseded: 0 };
+    var counts = { late: 0, on_time: 0, learning: 0, paused: 0, resumed: 0, superseded: 0 };
     var onDemand = 0;
     (d.agents || []).forEach(function (a) {
       if (a.state === 'on_demand') onDemand += 1;
@@ -109,6 +110,7 @@
     return [
       c.late + ' late',
       c.paused + ' paused',
+      c.resumed + ' resume grace',
       c.superseded + ' superseded',
       c.on_time + ' on time',
       c.learning + ' learning',
@@ -118,15 +120,37 @@
 
   function pausedList(d, single) {
     var items = [];
-    (d.agents || []).forEach(function (a) {
-      (a.jobs || []).forEach(function (j) {
-        if (j.state === 'paused') items.push({ agent: a.name, job: j.job, reason: j.reason || '' });
+    if (d.paused && d.paused.length) {
+      d.paused.forEach(function (p) {
+        items.push({
+          agent: p.agent,
+          job: p.job,
+          state: p.state || 'paused',
+          reason: p.reason || '',
+          since: p.since && p.since.et ? p.since.et : '',
+          graceUntil: p.graceUntil && p.graceUntil.et ? p.graceUntil.et : '',
+        });
       });
-    });
+    } else {
+      (d.agents || []).forEach(function (a) {
+        (a.jobs || []).forEach(function (j) {
+          if (j.state === 'paused' || j.state === 'resumed') {
+            items.push({
+              agent: a.name,
+              job: j.job,
+              state: j.state,
+              reason: j.reason || '',
+              since: j.pauseSince && j.pauseSince.et ? j.pauseSince.et : '',
+              graceUntil: j.graceUntil && j.graceUntil.et ? j.graceUntil.et : '',
+            });
+          }
+        });
+      });
+    }
     if (!items.length) return null;
     var box = el('div', 'cd-paused');
-    box.appendChild(el('h3', 'cd-sub', items.length + ' paused'));
-    box.appendChild(el('p', 'cd-none', 'Read-only. Paused jobs are not flagged late.'));
+    box.appendChild(el('h3', 'cd-sub', items.length + ' paused / resume grace'));
+    box.appendChild(el('p', 'cd-none', 'Read-only. Paused and resume-grace jobs are not flagged late.'));
     var ul = el('ul', 'cd-paused-list');
     items.forEach(function (p) {
       var li = el('li');
@@ -135,6 +159,9 @@
         li.appendChild(document.createTextNode(' \u00B7 '));
       }
       li.appendChild(el('span', 'cd-paused-job', p.job));
+      if (p.state === 'resumed') li.appendChild(document.createTextNode(' (resume grace)'));
+      if (p.since) li.appendChild(document.createTextNode(' \u00B7 since ' + p.since));
+      if (p.graceUntil) li.appendChild(document.createTextNode(' \u00B7 until ' + p.graceUntil));
       if (p.reason) li.appendChild(document.createTextNode(' \u2014 ' + p.reason));
       ul.appendChild(li);
     });

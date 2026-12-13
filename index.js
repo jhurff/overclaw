@@ -2239,9 +2239,11 @@ async function computeCadence() {
       console.warn('[cadence] task board unavailable, using heartbeat intervals only: ' + e.message);
     }
     let routinePausesText = '';
+    let pausesAvailable = true;
     try {
       routinePausesText = await vaultReader.getFile('03 - Agents/Coordination/Routine Pauses.md');
     } catch (e) {
+      pausesAvailable = false;
       if (e.code !== 'ENOENT') console.warn('[cadence] routine pauses unavailable: ' + e.message);
     }
     const rules = (instanceConfig.readInstanceConfig() || {}).heartbeatKeyRules || [];
@@ -2253,6 +2255,7 @@ async function computeCadence() {
       now: Date.now(),
     });
     data.standingAvailable = standingAvailable;
+    data.pausesAvailable = pausesAvailable;
     cadenceCache = { at: Date.now(), data, pending: null };
     return data;
   })().catch(err => { cadenceCache.pending = null; throw err; });
