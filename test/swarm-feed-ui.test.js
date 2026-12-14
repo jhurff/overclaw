@@ -10,8 +10,10 @@ const BrainStore = require('../lib/BrainStore');
 
 const ROOT = path.join(__dirname, '..');
 const PASS = require('crypto').randomBytes(12).toString('hex');
-const CHROME = ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/local/bin/google-chrome']
-  .find(p => fs.existsSync(p));
+const CHROME = [
+  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/local/bin/google-chrome',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+].find(p => fs.existsSync(p));
 
 const REGISTRY = [
   '# Agent Registry', '',
@@ -231,13 +233,24 @@ test('live feed panel, polling and roster status', { timeout: 120000, skip: !CHR
     assert.ok(det.some(d => d.agent === '/agent?name=agent-a'));
     assert.ok(det.some(d => d.href.startsWith('/brain?path=')));
 
-    // Replay pushes history through the feed and the reactor, then LIVE returns.
+    // Replay pushes history through the feed and the reactor; transport can skip; LIVE returns.
     await page.select('#rx-timeline select[aria-label="Replay speed"]', '300');
-    await page.evaluate(() => window.OCTimeline.replay(Date.now() - 10 * 60e3, Date.now() + 1000));
-    await page.waitForFunction(() => /REPLAY/.test(document.querySelector('.lf-live').textContent)
+    const replayFrom = Date.now() - 10 * 60e3;
+    const replayTo = Date.now() + 1000;
+    await page.evaluate((a, b) => window.OCTimeline.replay(a, b), replayFrom, replayTo);
+    await page.waitForFunction(() => /REPLAY|PAUSED/.test(document.querySelector('.lf-live').textContent)
       && /REPLAY/.test(document.querySelector('#rx-root .rx-state').textContent), { timeout: 5000 });
     await page.waitForFunction(() => window.OCReactor._debug().replayCount >= 1
       && document.querySelectorAll('#lf-root .lf-item').length >= 1, { timeout: 15000 });
+    assert.ok(await page.$('#rx-timeline .tl-skip'));
+    await page.evaluate(() => window.OCTimeline.pause());
+    const t0 = await page.evaluate(() => window.OCTimeline._state().t);
+    await page.evaluate(() => window.OCTimeline.skip(-30e3));
+    const tBack = await page.evaluate(() => window.OCTimeline._state().t);
+    assert.ok(tBack <= t0 - 29e3, 'back 30s ' + t0 + ' -> ' + tBack);
+    await page.evaluate(() => window.OCTimeline.skip(30e3));
+    const tFwd = await page.evaluate(() => window.OCTimeline._state().t);
+    assert.ok(tFwd >= tBack + 29e3, 'fwd 30s ' + tBack + ' -> ' + tFwd);
     await page.evaluate(() => window.OCTimeline.live());
     await page.waitForFunction(() => /LIVE/.test(document.querySelector('.lf-live').textContent)
       && !window.OCReactor._debug().replay && /LIVE/.test(document.querySelector('#rx-timeline .tl-mode').textContent), { timeout: 5000 });

@@ -5,7 +5,8 @@
  *  - stacked-by-type chart of Brain actions over a window (15m .. 7d, custom)
  *  - hover a bucket: type counts + top agents; click or drag: list who did what when
  *  - replay: plays the window (or the selection) back through the reactor and the
- *    live feed list at 1x..300x, with a playhead; LIVE returns to the live stream
+ *    live feed list at 1x..300x, with a playhead; transport skips ±30s / ±5m
+ *    (arrow keys while replaying; Shift = 5m); LIVE returns to the live stream
  */
 (function () {
   'use strict';
@@ -27,6 +28,8 @@
     { id: 'brain_list', label: 'Lists' },
   ];
   var SPEEDS = [1, 5, 20, 60, 300];
+  var SKIP_SHORT_MS = 30e3;
+  var SKIP_LONG_MS = 5 * 60e3;
   var REFRESH_MS = 15000;
   var DETAIL_MAX = 400;
 
@@ -166,9 +169,22 @@
     var ctl = el('div', 'tl-row tl-replay');
     ctl.setAttribute('role', 'group');
     ctl.setAttribute('aria-label', 'Replay controls');
+    function skipBtn(label, ms, title) {
+      var b = el('button', 'tl-btn tl-skip', label);
+      b.type = 'button';
+      b.title = title;
+      b.disabled = true;
+      b.addEventListener('click', function () { skip(ms); });
+      return b;
+    }
+    els.back5 = skipBtn('\u00AB 5m', -SKIP_LONG_MS, 'Back 5 minutes (Shift+\u2190)');
+    els.back30 = skipBtn('\u2039 30s', -SKIP_SHORT_MS, 'Back 30 seconds (\u2190)');
     els.play = el('button', 'tl-btn', '\u25B6 Replay');
     els.play.type = 'button';
+    els.play.title = 'Play or pause replay';
     els.play.addEventListener('click', togglePlay);
+    els.fwd30 = skipBtn('30s \u203A', SKIP_SHORT_MS, 'Forward 30 seconds (\u2192)');
+    els.fwd5 = skipBtn('5m \u00BB', SKIP_LONG_MS, 'Forward 5 minutes (Shift+\u2192)');
     els.speed = el('select', 'tl-sel');
     els.speed.setAttribute('aria-label', 'Replay speed');
     SPEEDS.forEach(function (s) { addOpt(els.speed, String(s), s + 'x'); });
@@ -177,8 +193,13 @@
     els.live = el('button', 'tl-btn', '\u25CF Live');
     els.live.type = 'button';
     els.live.disabled = true;
+    els.live.title = 'Leave replay and return to the live feed';
     els.live.addEventListener('click', goLive);
+    ctl.appendChild(els.back5);
+    ctl.appendChild(els.back30);
     ctl.appendChild(els.play);
+    ctl.appendChild(els.fwd30);
+    ctl.appendChild(els.fwd5);
     ctl.appendChild(els.speed);
     ctl.appendChild(els.live);
     root.appendChild(ctl);
@@ -531,10 +552,18 @@
   function setMode() {
     var on = rp.on;
     els.mode.className = 'tl-mode ' + (on ? 'is-replay' : 'is-live');
-    els.mode.textContent = on ? (rp.t >= rp.b && !rp.playing ? 'REPLAY END ' : 'REPLAY ') + hhmm(rp.t, true) : 'LIVE';
+    els.mode.textContent = on
+      ? (rp.t >= rp.b && !rp.playing ? 'REPLAY END ' : (rp.playing ? 'REPLAY ' : 'PAUSED ')) + hhmm(rp.t, true)
+      : 'LIVE';
     els.play.textContent = rp.playing ? '\u275A\u275A Pause' : (on ? '\u25B6 Play' : '\u25B6 Replay');
+    els.play.setAttribute('aria-pressed', rp.playing ? 'true' : 'false');
     els.live.disabled = !on;
     els.live.setAttribute('aria-pressed', on ? 'false' : 'true');
+    var skips = [els.back5, els.back30, els.fwd30, els.fwd5];
+    for (var i = 0; i < skips.length; i++) {
+      skips[i].disabled = !on;
+      skips[i].setAttribute('aria-disabled', on ? 'false' : 'true');
+    }
   }
 
   function togglePlay() {
@@ -568,14 +597,29 @@
     }).catch(function (e) { els.note.textContent = 'Replay failed (' + e.message + ')'; });
   }
 
+  /** Jump the playhead. Clears in-flight reactor/feed packages so rewind/ff stay coherent. */
   function seek(t) {
+    if (!rp.on) return;
     rp.t = Math.max(rp.a, Math.min(rp.b, t));
     rp.idx = lowerBound(rp.t);
     rp.lo = lowerBound(rp.t - 60000);
+    rp.last = 0;
+    var label = hhmm(rp.t, true);
+    emit({ action: 'seek', label: label });
+    if (window.OCFeed && window.OCFeed.resetReplay) window.OCFeed.resetReplay(label);
+    // Seed the feed with the minute before the playhead so rewind is not a blank list.
+    var seed = rp.events.slice(rp.lo, rp.idx);
+    if (seed.length && window.OCFeed && window.OCFeed.replayPush) window.OCFeed.replayPush(seed);
     draw();
     setMode();
     pushTick();
   }
+
+  function skip(ms) {
+    if (!rp.on || !ms) return;
+    seek(rp.t + ms);
+  }
+
   function lowerBound(t) {
     var lo = 0, hi = rp.events.length;
     while (lo < hi) { var m = (lo + hi) >> 1; if (rp.events[m].ts < t) lo = m + 1; else hi = m; }
@@ -677,6 +721,23 @@
     });
     var rt = 0;
     window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(function () { sizeCanvas(); draw(); }, 150); });
+    document.addEventListener('keydown', function (ev) {
+      if (!rp.on) return;
+      var tag = ((ev.target && ev.target.tagName) || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || (ev.target && ev.target.isContentEditable)) return;
+      if (ev.key === 'ArrowLeft') {
+        ev.preventDefault();
+        skip(ev.shiftKey ? -SKIP_LONG_MS : -SKIP_SHORT_MS);
+      } else if (ev.key === 'ArrowRight') {
+        ev.preventDefault();
+        skip(ev.shiftKey ? SKIP_LONG_MS : SKIP_SHORT_MS);
+      } else if (ev.key === ' ' || ev.key === 'Spacebar') {
+        // Space toggles replay pause when focus is not the reactor canvas (that one freezes the 3D scene).
+        if (ev.target && ev.target.classList && ev.target.classList.contains('rx-canvas')) return;
+        ev.preventDefault();
+        togglePlay();
+      }
+    });
     setInterval(function () {
       if (rp.on || st.win === 'custom' || document.hidden || st.drag) return;
       load();
@@ -687,10 +748,15 @@
   window.OCTimeline = {
     _state: function () {
       return { win: st.win, loaded: !!st.data, total: st.data ? st.data.total : 0, buckets: st.data ? st.data.buckets.length : 0,
-        bucketMs: st.data ? st.data.bucketMs : 0, sel: st.sel, replay: rp.on, playing: rp.playing, t: rp.t, queued: rp.events.length, idx: rp.idx };
+        bucketMs: st.data ? st.data.bucketMs : 0, sel: st.sel, replay: rp.on, playing: rp.playing, t: rp.t, a: rp.a, b: rp.b,
+        queued: rp.events.length, idx: rp.idx, speed: rp.speed };
     },
     select: function (a, b) { select(a, b); },
     replay: function (a, b) { return startReplay(a, b); },
+    seek: seek,
+    skip: skip,
+    pause: function () { if (rp.on && rp.playing) togglePlay(); },
+    play: function () { if (rp.on && !rp.playing) togglePlay(); },
     live: goLive,
   };
 

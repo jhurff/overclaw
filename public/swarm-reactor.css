@@ -94,7 +94,10 @@ a.rx-ticker[href] .rx-tk-target { text-decoration: underline; text-decoration-co
 .tl-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 10px; opacity: .85; }
 .tl-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
 .tl-note { font-size: 10.5px; opacity: .7; }
+.tl-replay { align-items: center; }
 .tl-replay .tl-btn { min-width: 34px; }
+.tl-replay .tl-skip { letter-spacing: .02em; font-variant-numeric: tabular-nums; min-width: 52px; }
+.tl-mode.is-replay:not(:empty) { min-width: 9.5rem; text-align: center; }
 
 .rx-detail { grid-column: 1 / -1; position: relative; z-index: 2; border-top: 1px solid var(--rx-accent-soft); background: rgba(0, 0, 0, 0.55); padding: 10px 16px 12px; }
 .rx-detail[hidden] { display: none; }

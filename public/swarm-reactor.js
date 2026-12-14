@@ -1550,13 +1550,33 @@
   }
 
   /* ── replay (driven by public/swarm-timeline.js) ─────────────── */
+  function clearReplayFlight() {
+    queue.length = 0;
+    packets.length = 0;
+    sparks.length = 0;
+    waves.length = 0;
+    flare = 0;
+    tray.items = [];
+    tray.map = Object.create(null);
+    tray.dirty = true;
+  }
+
   function onReplay(e) {
     var d = e.detail || {};
     if (d.action === 'start') {
       rp.on = true; rp.count = 0; rp.label = d.label || ''; rp.epm = 0;
-      queue.length = 0;
+      clearReplayFlight();
       root.classList.add('rx-replaying');
       hud.countLabel.textContent = 'OPS REPLAYED';
+    } else if (d.action === 'seek') {
+      // Rewind / skip: drop in-flight packages so the playhead jump is coherent.
+      if (!rp.on) return;
+      clearReplayFlight();
+      rp.count = 0;
+      rp.label = d.label || rp.label;
+      rp.epm = 0;
+      trayRender();
+      if (!running) drawFrame(clock);
     } else if (d.action === 'tick') {
       rp.label = d.label || rp.label;
       if (typeof d.epm === 'number') rp.epm = d.epm;
@@ -1568,10 +1588,11 @@
       if (reduced) { while (queue.length) intakeNow(queue.shift()); drawFrame(clock); trayRender(); }
     } else if (d.action === 'stop') {
       rp.on = false;
-      queue.length = 0;
+      clearReplayFlight();
       root.classList.remove('rx-replaying');
       hud.countLabel.textContent = 'OPS PROCESSED TODAY';
       retarget();
+      trayRender();
     }
     updateHud();
   }
