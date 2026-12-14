@@ -937,7 +937,9 @@
           '\u00b7 brain updated ' + new Date(d.last_updated).toLocaleTimeString();
     }).catch(()=>{});
   </script>
+  <script src="/concepts.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
   <script src="/swarm-payload.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
+  <script src="/swarm-concept.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
   <script src="/swarm-reactor.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
   <script src="/cadence.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
   <script src="/swarm-feed.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>

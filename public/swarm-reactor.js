@@ -1,9 +1,12 @@
 /* Swarm Reactor: the animated hero on /swarm.
  * It listens to the live feed (public/swarm-feed.js emits `oc-feed` and
  * `oc-roster`) and turns each new swarm event into a payload package that
- * leaves the agent's node on the outer ring, flows into the core, flares it, and
- * is emitted as a processed pulse. Load (ops/min and working agents) drives
- * core intensity, spin speed and particle density.
+ * leaves a node on the outer ring, flows into the core, flares it, and is
+ * emitted as a processed pulse. Default mode is agents ("who is doing what").
+ * Concept mode (toggle) flips the ring to work concepts ("what is being done
+ * by who") via public/concepts.js; clicking a concept opens the concept modal
+ * (public/swarm-concept.js). Load (ops/min and working nodes) drives core
+ * intensity, spin speed and particle density.
  *
  * The scene is real 3D drawn on a 2D canvas: a camera (yaw, pitch, perspective)
  * projects every point, far things are dimmer and smaller, and the core sits
@@ -16,6 +19,7 @@
   'use strict';
 
   var TAU = Math.PI * 2;
+  var MODE_KEY = 'oc-reactor-mode';
   var root, stage, side, canvas, ctx, probe, backdrop, tip;
   var hover = null;          // { kind: 'node'|'packet', node?, ev?, pk? }
   var tickerEv = null;       // event shown in the ticker
@@ -28,8 +32,14 @@
   var raf = 0, running = false, onScreen = true, lastT = 0, clock = 0;
 
   var col = {};
-  var nodes = [];
-  var nodeMap = Object.create(null);
+  var agentNodes = [];
+  var agentNodeMap = Object.create(null);
+  var conceptNodes = [];
+  var conceptNodeMap = Object.create(null);
+  var conceptBags = Object.create(null); // id -> { id, label, count, agentCounts, events, lastTs }
+  var mode = 'agents';
+  var nodes = agentNodes;
+  var nodeMap = agentNodeMap;
   var packets = [];
   var queue = [];
   var sparks = [];
@@ -73,6 +83,28 @@
     if (cls) n.className = cls;
     if (text != null) n.textContent = text;
     return n;
+  }
+  function loadMode() {
+    try {
+      var m = localStorage.getItem(MODE_KEY);
+      if (m === 'concepts' || m === 'agents') return m;
+    } catch (e) { /* private mode */ }
+    return 'agents';
+  }
+  function conceptOf(ev) {
+    if (window.OCConcepts && window.OCConcepts.forEvent) return window.OCConcepts.forEvent(ev);
+    if (ev && ev.concept) return { id: String(ev.concept), label: String(ev.conceptLabel || ev.concept) };
+    return { id: 'other', label: 'Other work' };
+  }
+  function conceptColor(id) {
+    var n = String(id || '');
+    var h = 0;
+    for (var i = 0; i < n.length; i++) h = (h * 31 + n.charCodeAt(i)) >>> 0;
+    return 'var(--oc-series-' + ((h % 8) + 1) + ')';
+  }
+  function bindRing() {
+    if (mode === 'concepts') { nodes = conceptNodes; nodeMap = conceptNodeMap; }
+    else { nodes = agentNodes; nodeMap = agentNodeMap; }
   }
   function resolveColor(c, fallback) {
     if (!probe) return fallback;
@@ -180,7 +212,8 @@
     var title = el('div', 'rx-title');
     hud.dot = el('span', 'rx-dot');
     title.appendChild(hud.dot);
-    title.appendChild(el('span', null, 'SWARM REACTOR'));
+    hud.titleText = el('span', null, 'SWARM REACTOR');
+    title.appendChild(hud.titleText);
     hud.state = el('span', 'rx-state', 'ONLINE');
     title.appendChild(hud.state);
     tl.appendChild(title);
@@ -192,6 +225,20 @@
 
     // View controls (top right of the stage)
     var ctl = el('div', 'rx-ctl');
+    var modeGroup = el('div', 'rx-mode');
+    modeGroup.setAttribute('role', 'group');
+    modeGroup.setAttribute('aria-label', 'Reactor view mode');
+    hud.modeAgents = el('button', 'rx-ctl-btn', 'Agents');
+    hud.modeAgents.type = 'button';
+    hud.modeAgents.title = 'Who is doing what (agents on the ring)';
+    hud.modeAgents.addEventListener('click', function () { setMode('agents'); });
+    hud.modeConcepts = el('button', 'rx-ctl-btn', 'Concepts');
+    hud.modeConcepts.type = 'button';
+    hud.modeConcepts.title = 'What is being done (work concepts on the ring)';
+    hud.modeConcepts.addEventListener('click', function () { setMode('concepts'); });
+    modeGroup.appendChild(hud.modeAgents);
+    modeGroup.appendChild(hud.modeConcepts);
+    ctl.appendChild(modeGroup);
     hud.pause = el('button', 'rx-ctl-btn', 'Pause');
     hud.pause.type = 'button';
     hud.pause.setAttribute('aria-pressed', 'false');
@@ -209,15 +256,21 @@
     function metric(label) {
       var m = el('div', 'rx-metric');
       var v = el('b', null, '0');
+      var lab = el('span', null, label);
       m.appendChild(v);
-      m.appendChild(el('span', null, label));
+      m.appendChild(lab);
       tr.appendChild(m);
-      return v;
+      return { value: v, label: lab };
     }
-    hud.epm = metric('OPS / MIN');
-    hud.working = metric('WORKING');
-    hud.load = metric('CORE LOAD');
-    hud.queue = metric('IN FLIGHT');
+    var mEpm = metric('OPS / MIN');
+    var mWorking = metric('WORKING');
+    var mLoad = metric('CORE LOAD');
+    var mQueue = metric('IN FLIGHT');
+    hud.epm = mEpm.value;
+    hud.working = mWorking.value;
+    hud.workingLabel = mWorking.label;
+    hud.load = mLoad.value;
+    hud.queue = mQueue.value;
     side.appendChild(tr);
 
     // Payload list: the keyboard and screen reader route to every package.
@@ -306,21 +359,24 @@
     }
   }
 
-  /* ── agents on the outer ring ────────────────────────────── */
-  function ensureNode(key, name, color) {
-    var n = nodeMap[key];
+  /* ── nodes on the outer ring (agents or concepts) ────────── */
+  function ensureOn(map, list, key, name, color) {
+    var n = map[key];
     if (!n) {
-      n = nodeMap[key] = {
+      n = map[key] = {
         key: key, name: cleanName(name) || key, colorRaw: color || '', color: null, working: false,
         angle: 0, target: 0, flash: 0, sat: Math.random() * TAU, transient: true, fresh: true,
-        y: 0, sx: 0, sy: 0, sz: 0, ss: 1,
+        y: 0, sx: 0, sy: 0, sz: 0, ss: 1, count: 0,
       };
-      nodes.push(n);
+      list.push(n);
     }
     if (name && cleanName(name)) n.name = cleanName(name);
     if (color && color !== n.colorRaw) { n.colorRaw = color; n.color = null; }
     if (!n.color) n.color = resolveColor(n.colorRaw || 'var(--oc-accent)', '#ff9a3c');
     return n;
+  }
+  function ensureNode(key, name, color) {
+    return ensureOn(nodeMap, nodes, key, name, color);
   }
 
   function layoutNodes(snap) {
@@ -338,19 +394,107 @@
     WX = Math.cos(a) * RN; WY = n.y; WZ = Math.sin(a) * RN;
   }
 
+  function trackConcept(ev) {
+    var c = conceptOf(ev);
+    ev.concept = c.id;
+    ev.conceptLabel = c.label;
+    var bag = conceptBags[c.id];
+    if (!bag) {
+      bag = conceptBags[c.id] = {
+        id: c.id, label: c.label, count: 0, agentCounts: Object.create(null), events: [], lastTs: 0,
+      };
+    }
+    bag.label = c.label;
+    bag.count += 1;
+    bag.lastTs = Math.max(bag.lastTs, Number(ev.ts) || Date.now());
+    if (ev.agent && !ev.system) {
+      var a = String(ev.agent).toLowerCase();
+      bag.agentCounts[a] = (bag.agentCounts[a] || 0) + 1;
+    }
+    var eid = ev.id;
+    bag.events = bag.events.filter(function (x) { return !eid || x.id !== eid; });
+    bag.events.unshift(ev);
+    if (bag.events.length > 40) bag.events.length = 40;
+    return bag;
+  }
+
+  function rebuildConceptRing() {
+    conceptNodes.length = 0;
+    for (var k in conceptNodeMap) delete conceptNodeMap[k];
+    var ids = Object.keys(conceptBags).sort(function (a, b) {
+      var ba = conceptBags[a], bb = conceptBags[b];
+      return bb.count - ba.count || bb.lastTs - ba.lastTs || (ba.label < bb.label ? -1 : 1);
+    });
+    var max = small ? 8 : 12;
+    var ACTIVE_MS = 15 * 60 * 1000;
+    var now = Date.now();
+    ids.slice(0, max).forEach(function (id) {
+      var b = conceptBags[id];
+      var n = ensureOn(conceptNodeMap, conceptNodes, id, b.label, conceptColor(id));
+      n.fresh = false;
+      n.transient = false;
+      n.working = (now - b.lastTs) < ACTIVE_MS;
+      n.count = b.count;
+    });
+  }
+
+  function bagAgents(bag) {
+    return Object.keys(bag.agentCounts)
+      .map(function (k) { return { key: k, count: bag.agentCounts[k] }; })
+      .sort(function (x, y) { return y.count - x.count || (x.key < y.key ? -1 : 1); });
+  }
+
+  function setMode(next) {
+    if (next !== 'agents' && next !== 'concepts') return;
+    if (mode === next && nodes === (next === 'concepts' ? conceptNodes : agentNodes)) {
+      syncModeUi();
+      return;
+    }
+    mode = next;
+    try { localStorage.setItem(MODE_KEY, mode); } catch (e) { /* private mode */ }
+    packets.length = 0;
+    if (mode === 'concepts') rebuildConceptRing();
+    bindRing();
+    layoutNodes(true);
+    syncModeUi();
+    updateHud();
+    if (!running) drawFrame(clock);
+  }
+
+  function syncModeUi() {
+    if (hud.titleText) hud.titleText.textContent = mode === 'concepts' ? 'CONCEPT REACTOR' : 'SWARM REACTOR';
+    if (hud.workingLabel) hud.workingLabel.textContent = mode === 'concepts' ? 'CONCEPTS' : 'WORKING';
+    if (hud.trayHint) {
+      hud.trayHint.textContent = mode === 'concepts'
+        ? 'Select a package, or click a concept on the ring for who is on it.'
+        : 'Select one to pause and see what is headed to the Brain.';
+    }
+    if (hud.modeAgents) hud.modeAgents.setAttribute('aria-pressed', mode === 'agents' ? 'true' : 'false');
+    if (hud.modeConcepts) hud.modeConcepts.setAttribute('aria-pressed', mode === 'concepts' ? 'true' : 'false');
+    root.classList.toggle('rx-concept-mode', mode === 'concepts');
+    if (canvas) {
+      canvas.setAttribute('aria-label', mode === 'concepts'
+        ? 'Concept reactor: work concepts on the outer ring. Drag to rotate. Click a concept for who is on it, or a payload for details. Arrow keys rotate. Space pauses.'
+        : 'Reactor core with agent nodes, drawn in 3D. Drag to rotate. Click a payload package for its details, or a node for the agent page. Arrow keys rotate. Space pauses. The payload list beside the reactor does the same for the keyboard.');
+    }
+  }
+
   function onRoster(e) {
     var list = (e.detail && e.detail.agents) || [];
     var changed = false;
     list.forEach(function (a) {
       var key = norm(a.key || a.name);
       if (!key) return;
-      if (!nodeMap[key]) changed = true;
-      var n = ensureNode(key, a.name, a.color);
+      if (!agentNodeMap[key]) changed = true;
+      var n = ensureOn(agentNodeMap, agentNodes, key, a.name, a.color);
       n.fresh = false;
       n.transient = false;
       n.working = !!a.working;
     });
-    if (changed) layoutNodes(!running);
+    if (mode === 'agents') {
+      bindRing();
+      if (changed) layoutNodes(!running);
+    }
     updateHud();
     if (!running) drawFrame(clock);
   }
@@ -364,7 +508,14 @@
       if (opsInit && stats.opsToday + 50 < opsTarget) { opsShownTarget = 0; opsDisp = 0; } // new day
       opsTarget = stats.opsToday;
     }
-    var evs = (d.events || []).slice().sort(function (a, b) { return a.ts - b.ts; });
+    var all = (d.events || []).slice().sort(function (a, b) { return a.ts - b.ts; });
+    all.forEach(function (ev) { trackConcept(ev); });
+    if (mode === 'concepts') {
+      rebuildConceptRing();
+      bindRing();
+      layoutNodes(false);
+    }
+    var evs = all;
     if (d.initial) evs = evs.slice(-6); // a short boot sequence, not the whole backlog
     evs.forEach(function (ev) { queue.push(ev); });
     var L = lim();
@@ -397,12 +548,38 @@
 
   function isSystemEvent(ev) { return !!(ev && ev.system); }
 
-  function spawn(ev, now) {
-    if (isSystemEvent(ev)) return; // system sources are not agents on the ring
+  function ringNodeFor(ev) {
+    var c = conceptOf(ev);
+    ev.concept = c.id;
+    ev.conceptLabel = c.label;
+    if (mode === 'concepts') {
+      return ensureOn(conceptNodeMap, conceptNodes, c.id, c.label, conceptColor(c.id));
+    }
     var key = norm(ev.agent) || 'unknown';
-    var n = ensureNode(key, ev.agent, window.OCFeed && window.OCFeed.agentColor ? window.OCFeed.agentColor(key) : '');
+    return ensureOn(agentNodeMap, agentNodes, key, ev.agent,
+      window.OCFeed && window.OCFeed.agentColor ? window.OCFeed.agentColor(key) : '');
+  }
+
+  function spawn(ev, now) {
+    if (isSystemEvent(ev) && mode !== 'concepts') return; // system sources are not agents on the ring
+    trackConcept(ev);
+    if (isSystemEvent(ev) && mode === 'concepts') {
+      // still attribute the work to a concept node, but skip the cube flight
+      var cn = ringNodeFor(ev);
+      if (cn.fresh) { cn.fresh = false; layoutNodes(false); cn.angle = cn.target; }
+      cn.flash = 1;
+      cn.working = true;
+      processedLocal++;
+      if (rp.on && ev.__replay) rp.count++;
+      opsDisp = opsShownTarget = Math.max(opsShownTarget, opsTarget - queue.length);
+      trayAdd(ev, 'processed');
+      setTicker('PROCESSED', ev);
+      return;
+    }
+    var n = ringNodeFor(ev);
     if (n.fresh) { n.fresh = false; layoutNodes(false); n.angle = n.target; }
     n.flash = 1;
+    n.working = true;
     var read = isRead(ev.type);
     var pk = {
       ev: ev, node: n, t0: now, dur: (read ? 1.1 : 1.6) / (0.8 + load * 0.6),
@@ -418,7 +595,8 @@
   }
 
   function intakeNow(ev) {
-    if (isSystemEvent(ev)) {
+    trackConcept(ev);
+    if (isSystemEvent(ev) && mode !== 'concepts') {
       processedLocal++;
       if (rp.on && ev.__replay) rp.count++;
       opsDisp = opsShownTarget = Math.max(opsShownTarget, opsTarget - queue.length);
@@ -426,8 +604,8 @@
       setTicker('PROCESSED', ev);
       return;
     }
-    var key = norm(ev.agent) || 'unknown';
-    ensureNode(key, ev.agent, window.OCFeed && window.OCFeed.agentColor ? window.OCFeed.agentColor(key) : '');
+    var n = ringNodeFor(ev);
+    n.working = true;
     processedLocal++;
     if (rp.on && ev.__replay) rp.count++;
     opsDisp = opsShownTarget = Math.max(opsShownTarget, opsTarget - queue.length);
@@ -492,8 +670,9 @@
 
   function updateHud() {
     var w = workingCount();
+    var total = nodes.filter(function (n) { return !n.transient; }).length;
     hud.epm.textContent = epm().toFixed(1);
-    hud.working.textContent = w + '/' + nodes.filter(function (n) { return !n.transient; }).length;
+    hud.working.textContent = mode === 'concepts' ? String(total) : (w + '/' + total);
     hud.load.textContent = Math.round(load * 100) + '%';
     hud.queue.textContent = String(packets.length + queue.length);
     var tag = paused() ? 'PAUSED' : '';
@@ -1048,8 +1227,10 @@
         var fs = clamp((small ? 9 : 10) * (0.85 + (nd.ss - 1) * 0.9), 8.5, 13);
         ctx.font = fs.toFixed(1) + 'px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
         ctx.fillStyle = rgba(on ? col.text : col.read, clamp(0.78 + 0.2 * (fade - 0.68) / 0.4, 0.78, 1));
-        var label = String(nd.name || nd.key).toLowerCase();
-        ctx.fillText(label.length > 12 ? label.slice(0, 11) + '\u2026' : label, lx, ly);
+        var rawLabel = String(nd.name || nd.key);
+        var label = mode === 'concepts' ? rawLabel : rawLabel.toLowerCase();
+        var maxLen = mode === 'concepts' ? 14 : 12;
+        ctx.fillText(label.length > maxLen ? label.slice(0, maxLen - 1) + '\u2026' : label, lx, ly);
       }
       void pos;
     }
@@ -1190,8 +1371,15 @@
     if (h.kind === 'node') {
       var b = el('b', null, h.node.name);
       tip.appendChild(b);
-      tip.appendChild(el('span', null, h.node.working ? ' \u00b7 working' : ' \u00b7 idle'));
-      tip.appendChild(el('small', null, 'Click for agent details'));
+      if (mode === 'concepts') {
+        var bag = conceptBags[h.node.key];
+        var agents = bag ? Object.keys(bag.agentCounts).length : 0;
+        tip.appendChild(el('span', null, ' \u00b7 ' + (bag ? bag.count : 0) + ' ops \u00b7 ' + agents + ' agent' + (agents === 1 ? '' : 's')));
+        tip.appendChild(el('small', null, 'Click for who is on this concept'));
+      } else {
+        tip.appendChild(el('span', null, h.node.working ? ' \u00b7 working' : ' \u00b7 idle'));
+        tip.appendChild(el('small', null, 'Click for agent details'));
+      }
     } else {
       var e = h.ev;
       tip.appendChild(el('b', null, (e.agent || '') + ' ' + (e.verb || '')));
@@ -1217,6 +1405,35 @@
         modalPause = false;
         if (!paused()) nextSpawnAt = clock;
         syncPauseUi();
+      },
+    });
+  }
+
+  function selectConcept(node, opener) {
+    if (!node || !window.OCConceptModal) return;
+    var bag = conceptBags[node.key];
+    if (!bag) return;
+    selected = { pk: null, ev: null, concept: node.key };
+    modalPause = true;
+    syncPauseUi();
+    window.OCConceptModal.open({
+      id: bag.id,
+      label: bag.label,
+      count: bag.count,
+      agents: bagAgents(bag),
+      events: bag.events.slice(),
+    }, {
+      opener: opener || canvas,
+      onClose: function () {
+        selected = null;
+        modalPause = false;
+        if (!paused()) nextSpawnAt = clock;
+        syncPauseUi();
+      },
+      onEvent: function (ev) {
+        if (window.OCPayload) {
+          window.OCPayload.open(ev, { opener: opener || canvas });
+        }
       },
     });
   }
@@ -1281,6 +1498,10 @@
       var h = hitTest(p.x, p.y);
       if (!h) return;
       if (h.kind === 'node') {
+        if (mode === 'concepts') {
+          selectConcept(h.node, canvas);
+          return;
+        }
         var href = agentHref(h.node.key);
         if (ev.metaKey || ev.ctrlKey) window.open(href, '_blank'); else location.href = href;
         return;
@@ -1332,6 +1553,9 @@
     root = document.getElementById('rx-root');
     if (!root || !document.createElement('canvas').getContext) return;
     build();
+    mode = loadMode();
+    bindRing();
+    syncModeUi();
     resize();
     root.classList.toggle('rx-reduced', reduced);
     window.addEventListener('oc-feed', onFeed);
@@ -1348,12 +1572,22 @@
       }).observe(root);
     }
     // re-read colors when the theme changes
-    new MutationObserver(function () { readTheme(); nodes.forEach(function (n) { n.color = null; ensureNode(n.key); }); buildBackdrop(); if (!running) drawFrame(clock); })
-      .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    new MutationObserver(function () {
+      readTheme();
+      agentNodes.forEach(function (n) { n.color = null; ensureOn(agentNodeMap, agentNodes, n.key); });
+      conceptNodes.forEach(function (n) { n.color = null; ensureOn(conceptNodeMap, conceptNodes, n.key); });
+      buildBackdrop();
+      if (!running) drawFrame(clock);
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     // pick up anything the feed already loaded
     if (window.OCFeed && window.OCFeed.snapshot) {
       var snap = window.OCFeed.snapshot();
       if (snap && snap.stats) onFeed({ detail: { events: snap.events, stats: snap.stats, initial: true } });
+    }
+    if (mode === 'concepts') {
+      rebuildConceptRing();
+      bindRing();
+      layoutNodes(true);
     }
     start();
     updateHud();
@@ -1369,14 +1603,16 @@
       return packets.map(function (p) { return { id: p.ev.id, x: p.sx, y: p.sy, cube: !!p.cube, t: p.t }; });
     },
     select: function (ev) { select(ev, canvas, packetFor(ev)); },
+    setMode: setMode,
+    mode: function () { return mode; },
     pause: function () { setManualPause(true); },
     resume: function () { setManualPause(false); },
     resetView: resetView,
     rgba: rgba,
     _debug: function () {
-      return { running: running, reduced: reduced, nodes: nodes.length, working: workingCount(), packets: packets.length,
+      return { running: running, reduced: reduced, mode: mode, nodes: nodes.length, working: workingCount(), packets: packets.length,
         queue: queue.length, processed: processedLocal, load: load, ops: Math.floor(opsDisp), small: small,
-        replay: rp.on, replayCount: rp.count, paused: paused(), selected: !!selected,
+        concepts: Object.keys(conceptBags).length, replay: rp.on, replayCount: rp.count, paused: paused(), selected: !!selected,
         camera: { yaw: cam.yaw, pitch: cam.pitch, userYaw: cam.userYaw, auto: cam.auto }, tray: tray.items.length };
     },
   };
