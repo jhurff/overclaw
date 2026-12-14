@@ -128,6 +128,20 @@ test('concept mode toggle puts concepts on the ring and opens the detail modal',
     const keys = await page.evaluate(() => window.OCReactor._nodes().map(n => n.key));
     assert.ok(keys.includes('overclaw') || keys.includes('boatjobboard') || keys.includes('brightmove'), keys.join(','));
 
+    // Empty 5s feed polls must not wipe/rebuild the ring (that reset every node to angle 0).
+    const before = await page.evaluate(() => window.OCReactor._nodes().map(n => ({ key: n.key, x: n.x, y: n.y })));
+    await page.evaluate(() => {
+      var snap = window.OCFeed.snapshot();
+      window.dispatchEvent(new CustomEvent('oc-feed', {
+        detail: { events: [], stats: snap.stats, initial: false, serverTime: Date.now() },
+      }));
+    });
+    const after = await page.evaluate(() => window.OCReactor._nodes().map(n => ({ key: n.key, x: n.x, y: n.y })));
+    assert.deepEqual(after.map(n => n.key), before.map(n => n.key));
+    after.forEach((n, i) => {
+      assert.ok(Math.hypot(n.x - before[i].x, n.y - before[i].y) < 0.5, 'node moved on empty poll: ' + n.key);
+    });
+
     await page.evaluate(() => {
       const n = window.OCReactor._nodes().find(x => x.key === 'overclaw') || window.OCReactor._nodes()[0];
       // Drive the same path the canvas click uses.

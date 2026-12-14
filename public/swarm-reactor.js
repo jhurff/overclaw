@@ -37,6 +37,7 @@
   var conceptNodes = [];
   var conceptNodeMap = Object.create(null);
   var conceptBags = Object.create(null); // id -> { id, label, count, agentCounts, events, lastTs }
+  var conceptSeen = Object.create(null); // event id -> true (do not double-count across polls)
   var mode = 'agents';
   var nodes = agentNodes;
   var nodeMap = agentNodeMap;
@@ -394,10 +395,15 @@
     WX = Math.cos(a) * RN; WY = n.y; WZ = Math.sin(a) * RN;
   }
 
+  /** Returns true when this event was newly recorded into a concept bag. */
   function trackConcept(ev) {
     var c = conceptOf(ev);
     ev.concept = c.id;
     ev.conceptLabel = c.label;
+    var eid = ev.id;
+    // Feed polls re-emit on a schedule; never re-count or reshuffle on a seen id.
+    if (eid && conceptSeen[eid]) return false;
+    if (eid) conceptSeen[eid] = true;
     var bag = conceptBags[c.id];
     if (!bag) {
       bag = conceptBags[c.id] = {
@@ -411,31 +417,50 @@
       var a = String(ev.agent).toLowerCase();
       bag.agentCounts[a] = (bag.agentCounts[a] || 0) + 1;
     }
-    var eid = ev.id;
-    bag.events = bag.events.filter(function (x) { return !eid || x.id !== eid; });
     bag.events.unshift(ev);
     if (bag.events.length > 40) bag.events.length = 40;
-    return bag;
+    return true;
   }
 
-  function rebuildConceptRing() {
-    conceptNodes.length = 0;
-    for (var k in conceptNodeMap) delete conceptNodeMap[k];
+  /**
+   * Keep concept nodes stable across feed polls. Only add/remove when the top-N
+   * membership changes; otherwise update working/count in place so the ring
+   * does not reset angles every 5s.
+   * @returns {boolean} true when layoutNodes should run
+   */
+  function syncConceptRing() {
     var ids = Object.keys(conceptBags).sort(function (a, b) {
       var ba = conceptBags[a], bb = conceptBags[b];
       return bb.count - ba.count || bb.lastTs - ba.lastTs || (ba.label < bb.label ? -1 : 1);
     });
     var max = small ? 8 : 12;
+    var want = ids.slice(0, max);
+    var wantSet = Object.create(null);
+    for (var w = 0; w < want.length; w++) wantSet[want[w]] = true;
+    var membershipChanged = false;
+    for (var i = conceptNodes.length - 1; i >= 0; i--) {
+      var drop = conceptNodes[i];
+      if (!wantSet[drop.key]) {
+        conceptNodes.splice(i, 1);
+        delete conceptNodeMap[drop.key];
+        membershipChanged = true;
+      }
+    }
     var ACTIVE_MS = 15 * 60 * 1000;
     var now = Date.now();
-    ids.slice(0, max).forEach(function (id) {
+    for (var j = 0; j < want.length; j++) {
+      var id = want[j];
       var b = conceptBags[id];
+      var existed = !!conceptNodeMap[id];
       var n = ensureOn(conceptNodeMap, conceptNodes, id, b.label, conceptColor(id));
+      if (!existed) membershipChanged = true;
       n.fresh = false;
       n.transient = false;
       n.working = (now - b.lastTs) < ACTIVE_MS;
       n.count = b.count;
-    });
+      if (b.label) n.name = b.label;
+    }
+    return membershipChanged;
   }
 
   function bagAgents(bag) {
@@ -453,7 +478,7 @@
     mode = next;
     try { localStorage.setItem(MODE_KEY, mode); } catch (e) { /* private mode */ }
     packets.length = 0;
-    if (mode === 'concepts') rebuildConceptRing();
+    if (mode === 'concepts') syncConceptRing();
     bindRing();
     layoutNodes(true);
     syncModeUi();
@@ -509,11 +534,13 @@
       opsTarget = stats.opsToday;
     }
     var all = (d.events || []).slice().sort(function (a, b) { return a.ts - b.ts; });
-    all.forEach(function (ev) { trackConcept(ev); });
-    if (mode === 'concepts') {
-      rebuildConceptRing();
+    var grew = false;
+    all.forEach(function (ev) { if (trackConcept(ev)) grew = true; });
+    // Empty 5s polls still emit oc-feed for stats — do not wipe/rebuild the ring.
+    if (mode === 'concepts' && (grew || !conceptNodes.length) && Object.keys(conceptBags).length) {
+      var changed = syncConceptRing();
       bindRing();
-      layoutNodes(false);
+      if (changed || !conceptNodes.length) layoutNodes(false);
     }
     var evs = all;
     if (d.initial) evs = evs.slice(-6); // a short boot sequence, not the whole backlog
@@ -1585,7 +1612,7 @@
       if (snap && snap.stats) onFeed({ detail: { events: snap.events, stats: snap.stats, initial: true } });
     }
     if (mode === 'concepts') {
-      rebuildConceptRing();
+      syncConceptRing();
       bindRing();
       layoutNodes(true);
     }
