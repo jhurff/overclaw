@@ -1,0 +1,30 @@
+name: Mirror main to the Vercel demo branch
+
+# The public demo (overclaw.trythesite.org) is a Vercel project whose production
+# branch is luther/overclaw-demo. This keeps that branch identical to main so the
+# demo and H2FClanker2 always run the same app version. Never commit to the
+# mirror branch; it is overwritten. Delete this workflow once the Vercel
+# production branch is set to main.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: mirror-demo-branch
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    if: github.repository == 'jhurff/overclaw'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Force the demo branch to main
+        run: git push --force origin HEAD:refs/heads/luther/overclaw-demo
