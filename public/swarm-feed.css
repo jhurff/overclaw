@@ -75,13 +75,18 @@ html[data-theme="matrix"] {
   appearance: none; cursor: pointer;
   font: inherit; font-size: 0.7rem; font-weight: 600; line-height: 1;
   padding: 0.35rem 0.65rem; min-height: 28px; border-radius: 999px;
-  border: 1px solid var(--oc-border); background: transparent; color: var(--oc-text-muted);
+  border: 1px solid var(--oc-border); background: transparent; color: var(--oc-text);
 }
-.lf-chip:hover { border-color: var(--oc-border-strong); color: var(--oc-text); }
+.lf-chip:hover { border-color: var(--oc-border-strong); color: var(--oc-text-heading, var(--oc-text)); }
 .lf-chip[aria-pressed="true"] {
   background: var(--lf-badge-bg); color: var(--lf-badge-fg); border-color: var(--lf-badge-border);
 }
-.lf-chip small { font-family: var(--oc-font-mono, monospace); opacity: 0.75; margin-left: 0.3rem; font-size: 0.65rem; }
+/* Count inherits chip color (no 0.75 opacity wash). Idle uses muted on the card; pressed keeps badge fg. */
+.lf-chip small {
+  font-family: var(--oc-font-mono, monospace); margin-left: 0.3rem; font-size: 0.65rem;
+  color: var(--oc-text-muted); opacity: 1;
+}
+.lf-chip[aria-pressed="true"] small { color: inherit; }
 
 .lf-list {
   list-style: none; margin: 0; padding: 0;

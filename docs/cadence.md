@@ -22,7 +22,7 @@ Read-only endpoint: `GET /api/swarm/cadence` (login or bearer key, same as the r
 - Jobs with fewer than 3 runs on 3 days (`learning`).
 - Jobs that match the retired-job policy (`config/retired-jobs.json`), a paused standing row, or a Routine Pauses row currently marked Paused.
 - A job inside the one-interval grace after a dated resume in Routine Pauses.
-- A job replaced by another job of the same agent that ran after it: a renamed version of the name (including a leading `daily` / `weekly` / `monthly` dropped in the same daily slot, within 2 hours), or a new job that first appeared after the old one's last run, in the same time slot with a similar interval (`superseded`).
+- A job replaced by another job of the same agent that ran after it: a renamed version of the name (including a leading `daily` / `weekly` / `monthly` dropped in the same daily slot, within 60 minutes), or a new job that first appeared after the old one's last run, in the same 60-minute time slot, and that either shares a meaningful name word or has a measured similar interval (`superseded`). A single-run or unmeasured same-slot job with no shared name word does not supersede.
 
 ## States
 

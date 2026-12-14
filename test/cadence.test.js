@@ -19,8 +19,13 @@ const { etWallToMs, buildCadence, parseCadence, parseAgentRoutines, addBusinessM
 const HOUR = 3600e3;
 const DAY = 24 * HOUR;
 const ROOT = path.join(__dirname, '..');
-const CHROME = ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/local/bin/google-chrome']
-  .find(p => fs.existsSync(p));
+const CHROME = [
+  process.env.CHROME_PATH,
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  '/usr/local/bin/google-chrome',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+].find(p => p && fs.existsSync(p));
 const THEMES = ['neutral', 'matrix', 'usa', 'desert-camo', 'galactic', 'steam-railway', 'highland'];
 
 // ---- fixtures: invented agents and jobs only ------------------------------
@@ -432,6 +437,8 @@ test('a dated resume gets one cadence interval of grace, and a resume with no ti
   const within = jobOf(out, 'alpha', 'grace-ok');
   assert.equal(within.state, 'resumed');
   assert.ok(within.graceUntil && within.graceUntil.ms);
+  assert.ok(within.nextDue && within.nextDue.ms === within.graceUntil.ms);
+  assert.equal(within.nextDue.et, within.graceUntil.et);
   assert.match(within.reason, /Resumed/);
   assert.match(within.reason, /grace runs until/);
   assert.ok(!out.flags.some(f => f.job === 'grace ok'));
@@ -482,6 +489,43 @@ test('a same-slot rename is superseded and a real miss stays late', () => {
   assert.equal(out.summary.flagged, 1);
   assert.deepEqual(out.paused, []);
   assert.deepEqual(out.flags.map(f => f.job), ['open items']);
+});
+
+test('same-slot fallback does not supersede unrelated single-run jobs (Peter sign-off false positives)', () => {
+  // Live shapes: late daily jobs next to a one-off in the same morning slot with no shared name words.
+  const now = et(2026, 12, 14, 8, 0);
+  const hb = [
+    ...runs('luther', 'funnel-refresh', every(et(2026, 12, 1, 4, 10), DAY, 9)), // last Dec 9 4:10
+    { // one run in the same ~4 AM slot, unrelated name
+      machine: 'Pool', subAgent: 'luther', date: '2026-12-13T04:20',
+      type: 'overclaw cadence merge', filename: '2026-12-13-04-20-overclaw-cadence-merge.md',
+    },
+    ...runs('peter', 'seo-daily-ops', every(et(2026, 12, 1, 7, 5), DAY, 8)),
+    {
+      machine: 'Pool', subAgent: 'peter', date: '2026-12-09T07:05',
+      type: 'synthetic checks', filename: '2026-12-09-07-05-synthetic-checks.md',
+    },
+    ...runs('peter', 'overclaw-actions-cache-cleanup', every(et(2026, 12, 1, 7, 0), DAY, 8)),
+    {
+      machine: 'Pool', subAgent: 'peter', date: '2026-12-09T07:10',
+      type: 'synthetic checks', filename: '2026-12-09-07-10-synthetic-checks.md',
+    },
+    // True rename still wins in the same 60-minute slot.
+    ...runs('luther', 'daily-3-ways', every(et(2026, 11, 30, 6, 45), DAY, 8)),
+    ...runs('luther', '3-ways', every(et(2026, 12, 8, 6, 36), DAY, 6)),
+  ];
+  const out = run({
+    registry: [reg('luther', 'Active'), reg('peter', 'Active')],
+    registryText: '## luther\nStatus: Active\nRoutines: listed\n## peter\nStatus: Active\nRoutines: listed\n',
+    heartbeats: hb,
+    now,
+  });
+  assert.equal(jobOf(out, 'luther', 'funnel-refresh').state, 'late');
+  assert.doesNotMatch(jobOf(out, 'luther', 'funnel-refresh').reason || '', /superseded|Replaced/i);
+  assert.equal(jobOf(out, 'peter', 'seo-daily-ops').state, 'late');
+  assert.equal(jobOf(out, 'peter', 'overclaw-actions-cache-cleanup').state, 'late');
+  assert.equal(jobOf(out, 'luther', 'daily-3-ways').state, 'superseded');
+  assert.match(jobOf(out, 'luther', 'daily-3-ways').reason, /3 ways/);
 });
 
 test('summary counts paused, superseded and late together', () => {
@@ -749,6 +793,75 @@ test('cadence panel: content, AA contrast in every theme, and 390px phone layout
       }
     }
 
+    // Page-wide AA: #stat-stuck warning text and feed chip counts, plus axe color-contrast.
+    // axe-core is loaded from the CDN for this check only (not an app dependency).
+    for (const t of THEMES) {
+      await open('/swarm?theme=' + t);
+      await page.evaluate(() => {
+        const stuck = document.getElementById('stat-stuck');
+        if (stuck) { stuck.style.display = 'block'; stuck.textContent = '2 stuck'; }
+        document.querySelectorAll('.lf-chip[aria-pressed="true"]').forEach(b => b.setAttribute('aria-pressed', 'false'));
+        let chip = document.querySelector('.lf-chip');
+        if (chip && !chip.querySelector('small')) {
+          const s = document.createElement('small');
+          s.textContent = '3';
+          chip.appendChild(s);
+        }
+      });
+      const ratios = await page.evaluate(() => {
+        function bgOf(node) {
+          const layers = [];
+          for (let n = node; n; n = n.parentElement) {
+            const c = getComputedStyle(n).backgroundColor;
+            layers.push(c);
+            if (/^rgb\(/.test(c) || /^rgba\(.*,\s*1\)$/.test(c)) break;
+          }
+          return layers.reverse();
+        }
+        function parse(c) {
+          const m = String(c).match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/);
+          if (!m) return null;
+          return { r: +m[1], g: +m[2], b: +m[3], a: m[4] == null ? 1 : +m[4] };
+        }
+        function comp(fg, bg) {
+          const a = fg.a == null ? 1 : fg.a;
+          return { r: fg.r * a + bg.r * (1 - a), g: fg.g * a + bg.g * (1 - a), b: fg.b * a + bg.b * (1 - a), a: 1 };
+        }
+        function lum(c) {
+          const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+          return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+        }
+        function ratio(fg, bg) {
+          let top = parse(fg); let base = { r: 0, g: 0, b: 0, a: 1 };
+          for (const l of bg) { const c = parse(l); if (c) base = comp(c, base); }
+          top = comp(top, base);
+          const L1 = lum(top); const L2 = lum(base);
+          return (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+        }
+        const stuck = document.getElementById('stat-stuck');
+        const chip = document.querySelector('.lf-chip small');
+        return {
+          stuck: stuck ? ratio(getComputedStyle(stuck).color, bgOf(stuck)) : null,
+          chip: chip ? ratio(getComputedStyle(chip).color, bgOf(chip)) : null,
+          stuckColor: stuck ? getComputedStyle(stuck).color : null,
+          chipColor: chip ? getComputedStyle(chip).color : null,
+        };
+      });
+      assert.ok(ratios.stuck >= AA_TEXT, `${t} #stat-stuck ${ratios.stuck && ratios.stuck.toFixed(2)}:1 (${ratios.stuckColor})`);
+      assert.ok(ratios.chip >= AA_TEXT, `${t} .lf-chip small ${ratios.chip && ratios.chip.toFixed(2)}:1 (${ratios.chipColor})`);
+      await page.addScriptTag({ url: 'https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.10.2/axe.min.js' });
+      const axe = await page.evaluate(async () => {
+        // eslint-disable-next-line no-undef
+        const r = await window.axe.run(document, {
+          runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] },
+        });
+        return r.violations
+          .filter(v => v.id === 'color-contrast' || (v.tags || []).some(tag => /wcag2aa?|wcag21aa/.test(tag)))
+          .map(v => ({ id: v.id, impact: v.impact, nodes: v.nodes.length, help: v.help, sample: (v.nodes[0] && v.nodes[0].html || '').slice(0, 120) }));
+      });
+      assert.deepEqual(axe, [], `${t} axe violations ${JSON.stringify(axe)}`);
+    }
+
     // 390px: no sideways scroll, the panel and its rows fit, summary controls are tappable.
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
     for (const u of ['/swarm', '/agent?name=alpha']) {
@@ -764,12 +877,18 @@ test('cadence panel: content, AA contrast in every theme, and 390px phone layout
           if (r.width && (r.right > vw + 0.5 || r.left < -0.5)) over.push(n.className || n.tagName);
         });
         const sums = [...root.querySelectorAll('summary')].map(s => s.getBoundingClientRect().height);
-        return { vw, docW: document.documentElement.scrollWidth, left: panel.left, right: panel.right, over, minSummary: Math.min(...sums), stacked: getComputedStyle(root.querySelector('.cd-row')).display };
+        const links = [...root.querySelectorAll('.cd-agent-link')].map(s => s.getBoundingClientRect().height);
+        return {
+          vw, docW: document.documentElement.scrollWidth, left: panel.left, right: panel.right, over,
+          minSummary: Math.min(...sums), minAgentLink: links.length ? Math.min(...links) : 24,
+          stacked: getComputedStyle(root.querySelector('.cd-row')).display,
+        };
       });
       assert.ok(fit.docW <= fit.vw, `${u} page scrolls sideways: ${fit.docW} > ${fit.vw}`);
       assert.ok(fit.left >= 0 && fit.right <= fit.vw + 0.5, `${u} panel ${fit.left}..${fit.right}`);
       assert.deepEqual(fit.over, [], `${u} overflow ${fit.over}`);
       assert.ok(fit.minSummary >= 24, `${u} summary height ${fit.minSummary}`);
+      assert.ok(fit.minAgentLink >= 24, `${u} agent-link height ${fit.minAgentLink}`);
       assert.equal(fit.stacked, 'block', u + ' rows stack on a phone');
     }
     assert.deepEqual(errors, []);
