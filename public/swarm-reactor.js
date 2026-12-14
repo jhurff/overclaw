@@ -305,7 +305,175 @@
     tk.appendChild(hud.tkTarget);
     stage.appendChild(tk);
     hud.ticker = tk;
+    buildScrub();
     bindPointer();
+  }
+
+  /* ── replay scrubber on the reactor stage (stable; not in the side panel) ── */
+  var scrub = { on: false, a: 0, b: 1, t: 0, playing: false, drag: null, preview: null };
+
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function scrubStamp(ts) {
+    var d = new Date(ts);
+    if (isNaN(d.getTime())) return '--:--:--';
+    return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+  }
+  function scrubFrac(t) {
+    var span = Math.max(1, scrub.b - scrub.a);
+    return clamp((t - scrub.a) / span, 0, 1);
+  }
+  function scrubTimeAt(clientX) {
+    var r = hud.scrubTrack.getBoundingClientRect();
+    var f = clamp((clientX - r.left) / Math.max(1, r.width), 0, 1);
+    return scrub.a + f * (scrub.b - scrub.a);
+  }
+  function setScrubThumb(t) {
+    var f = scrubFrac(t);
+    hud.scrubThumb.style.left = (f * 100) + '%';
+    hud.scrubFill.style.width = (f * 100) + '%';
+    hud.scrubTime.textContent = scrubStamp(t);
+    hud.scrubTrack.setAttribute('aria-valuenow', String(Math.round(t)));
+    hud.scrubTrack.setAttribute('aria-valuetext', scrubStamp(t));
+  }
+  function syncScrubPlayBtn() {
+    if (!hud.scrubPlay) return;
+    hud.scrubPlay.textContent = scrub.playing ? '\u275A\u275A' : '\u25B6';
+    hud.scrubPlay.setAttribute('aria-label', scrub.playing ? 'Pause replay' : 'Play replay');
+    hud.scrubPlay.setAttribute('aria-pressed', scrub.playing ? 'true' : 'false');
+    hud.scrubPlay.title = scrub.playing ? 'Pause' : 'Play (stays paused after scrub until you press this)';
+  }
+  function showScrub(on) {
+    scrub.on = !!on;
+    if (hud.scrub) hud.scrub.hidden = !on;
+    root.classList.toggle('rx-scrubbing', !!on);
+  }
+  function updateScrubFromReplay(d) {
+    if (typeof d.a === 'number') scrub.a = d.a;
+    if (typeof d.b === 'number') scrub.b = d.b;
+    if (typeof d.t === 'number') scrub.t = d.t;
+    if (typeof d.playing === 'boolean') scrub.playing = d.playing;
+    if (!scrub.drag) setScrubThumb(scrub.t);
+    syncScrubPlayBtn();
+    if (hud.scrubRange) {
+      hud.scrubRange.textContent = scrubStamp(scrub.a) + ' \u2013 ' + scrubStamp(scrub.b);
+    }
+  }
+
+  function buildScrub() {
+    var bar = el('div', 'rx-scrub');
+    bar.hidden = true;
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', 'Replay scrubber');
+
+    hud.scrubPlay = el('button', 'rx-scrub-btn', '\u25B6');
+    hud.scrubPlay.type = 'button';
+    hud.scrubPlay.addEventListener('click', function () {
+      if (!window.OCTimeline) return;
+      if (scrub.playing) window.OCTimeline.pause();
+      else window.OCTimeline.play();
+    });
+    bar.appendChild(hud.scrubPlay);
+
+    var back = el('button', 'rx-scrub-btn', '\u2039 30s');
+    back.type = 'button';
+    back.title = 'Back 30 seconds';
+    back.addEventListener('click', function () {
+      if (window.OCTimeline) window.OCTimeline.skip(-30e3);
+    });
+    bar.appendChild(back);
+
+    var track = el('div', 'rx-scrub-track');
+    track.setAttribute('role', 'slider');
+    track.setAttribute('tabindex', '0');
+    track.setAttribute('aria-label', 'Replay playhead');
+    track.setAttribute('aria-valuemin', '0');
+    track.setAttribute('aria-valuemax', '100');
+    hud.scrubFill = el('div', 'rx-scrub-fill');
+    hud.scrubThumb = el('div', 'rx-scrub-thumb');
+    hud.scrubThumb.setAttribute('aria-hidden', 'true');
+    track.appendChild(hud.scrubFill);
+    track.appendChild(hud.scrubThumb);
+    hud.scrubTrack = track;
+    bar.appendChild(track);
+
+    var fwd = el('button', 'rx-scrub-btn', '30s \u203A');
+    fwd.type = 'button';
+    fwd.title = 'Forward 30 seconds';
+    fwd.addEventListener('click', function () {
+      if (window.OCTimeline) window.OCTimeline.skip(30e3);
+    });
+    bar.appendChild(fwd);
+
+    hud.scrubTime = el('span', 'rx-scrub-time', '--:--:--');
+    bar.appendChild(hud.scrubTime);
+    hud.scrubRange = el('span', 'rx-scrub-range', '');
+    bar.appendChild(hud.scrubRange);
+
+    var live = el('button', 'rx-scrub-btn rx-scrub-live', 'Live');
+    live.type = 'button';
+    live.title = 'Leave replay and return to live';
+    live.addEventListener('click', function () {
+      if (window.OCTimeline) window.OCTimeline.live();
+    });
+    bar.appendChild(live);
+
+    stage.appendChild(bar);
+    hud.scrub = bar;
+    bindScrub();
+    syncScrubPlayBtn();
+  }
+
+  function bindScrub() {
+    var track = hud.scrubTrack;
+    function begin(ev) {
+      if (!scrub.on || !window.OCTimeline) return;
+      if (ev.button != null && ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      // Grabbing the playhead always pauses; release seeks and stays paused until Play.
+      window.OCTimeline.pause();
+      scrub.playing = false;
+      syncScrubPlayBtn();
+      scrub.drag = { id: ev.pointerId };
+      scrub.preview = scrubTimeAt(ev.clientX);
+      setScrubThumb(scrub.preview);
+      try { track.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+      hud.scrub.classList.add('is-dragging');
+    }
+    function move(ev) {
+      if (!scrub.drag || scrub.drag.id !== ev.pointerId) return;
+      scrub.preview = scrubTimeAt(ev.clientX);
+      setScrubThumb(scrub.preview);
+    }
+    function end(ev) {
+      if (!scrub.drag || scrub.drag.id !== ev.pointerId) return;
+      var t = scrub.preview != null ? scrub.preview : scrubTimeAt(ev.clientX);
+      scrub.drag = null;
+      scrub.preview = null;
+      hud.scrub.classList.remove('is-dragging');
+      try { track.releasePointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+      if (window.OCTimeline) window.OCTimeline.seek(t, { pause: true });
+      scrub.playing = false;
+      scrub.t = t;
+      syncScrubPlayBtn();
+    }
+    track.addEventListener('pointerdown', begin);
+    track.addEventListener('pointermove', move);
+    track.addEventListener('pointerup', end);
+    track.addEventListener('pointercancel', end);
+    track.addEventListener('keydown', function (ev) {
+      if (!scrub.on || !window.OCTimeline) return;
+      var step = ev.shiftKey ? 5 * 60e3 : 30e3;
+      if (ev.key === 'ArrowLeft') { ev.preventDefault(); window.OCTimeline.skip(-step); }
+      else if (ev.key === 'ArrowRight') { ev.preventDefault(); window.OCTimeline.skip(step); }
+      else if (ev.key === 'Home') { ev.preventDefault(); window.OCTimeline.seek(scrub.a, { pause: true }); }
+      else if (ev.key === 'End') { ev.preventDefault(); window.OCTimeline.seek(scrub.b, { pause: true }); }
+      else if (ev.key === ' ' || ev.key === 'Spacebar') {
+        ev.preventDefault();
+        if (scrub.playing) window.OCTimeline.pause();
+        else window.OCTimeline.play();
+      }
+    });
   }
 
   function resize() {
@@ -1568,18 +1736,22 @@
       clearReplayFlight();
       root.classList.add('rx-replaying');
       hud.countLabel.textContent = 'OPS REPLAYED';
+      showScrub(true);
+      updateScrubFromReplay(d);
     } else if (d.action === 'seek') {
-      // Rewind / skip: drop in-flight packages so the playhead jump is coherent.
+      // Rewind / skip / scrub release: drop in-flight packages so the jump is coherent.
       if (!rp.on) return;
       clearReplayFlight();
       rp.count = 0;
       rp.label = d.label || rp.label;
       rp.epm = 0;
+      updateScrubFromReplay(d);
       trayRender();
       if (!running) drawFrame(clock);
     } else if (d.action === 'tick') {
       rp.label = d.label || rp.label;
       if (typeof d.epm === 'number') rp.epm = d.epm;
+      updateScrubFromReplay(d);
       retarget();
     } else if (d.action === 'events' && rp.on) {
       (d.events || []).forEach(function (ev) { ev.__replay = true; queue.push(ev); });
@@ -1591,6 +1763,7 @@
       clearReplayFlight();
       root.classList.remove('rx-replaying');
       hud.countLabel.textContent = 'OPS PROCESSED TODAY';
+      showScrub(false);
       retarget();
       trayRender();
     }
@@ -1661,6 +1834,7 @@
       return { running: running, reduced: reduced, mode: mode, nodes: nodes.length, working: workingCount(), packets: packets.length,
         queue: queue.length, processed: processedLocal, load: load, ops: Math.floor(opsDisp), small: small,
         concepts: Object.keys(conceptBags).length, replay: rp.on, replayCount: rp.count, paused: paused(), selected: !!selected,
+        scrub: scrub.on, scrubT: scrub.t, scrubPlaying: scrub.playing,
         camera: { yaw: cam.yaw, pitch: cam.pitch, userYaw: cam.userYaw, auto: cam.auto }, tray: tray.items.length };
     },
   };
