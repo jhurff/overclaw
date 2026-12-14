@@ -493,6 +493,12 @@
     setReplayLabel(label);
   }
   function setReplayLabel(label) { replay.label = label || ''; tickLabel(); }
+  function resetReplay(label) {
+    if (!replay.on) return;
+    els.list.textContent = '';
+    els.list.appendChild(el('li', 'lf-empty', 'Replaying\u2026'));
+    setReplayLabel(label);
+  }
   function replayPush(list) {
     if (!replay.on || !list || !list.length) return;
     insertLive(list);
@@ -506,7 +512,11 @@
 
   window.OCFeed = {
     agentHref: agentHref, docHref: docHref, enterReplay: enterReplay, setReplayLabel: setReplayLabel,
-    replayPush: replayPush, exitReplay: exitReplay, isReplay: function () { return replay.on; }, refreshRoster: refreshRoster, nowMs: nowMs, agentColor: agentColor, agentTextColor: agentTextColor, snapshot: function () { return { events: events.slice(0, 40), stats: stats }; }, _debug: function () { return { events: events, stats: stats }; } };
+    resetReplay: resetReplay, replayPush: replayPush, exitReplay: exitReplay, isReplay: function () { return replay.on; },
+    refreshRoster: refreshRoster, nowMs: nowMs, agentColor: agentColor, agentTextColor: agentTextColor,
+    snapshot: function () { return { events: events.slice(0, 40), stats: stats }; },
+    _debug: function () { return { events: events, stats: stats }; },
+  };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
