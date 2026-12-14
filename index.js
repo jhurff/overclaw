@@ -2209,8 +2209,9 @@ app.get('/api/swarm/summary', async (req, res) => {
 // GET /api/security/swarm-posture — live AI swarm security posture checks
 // ---------------------------------------------------------------------------
 // GET /api/swarm/cadence — expected cadence and silence state per recurring job
-// Read-only. Derived from heartbeats, the Agent Registry and Task Board standing
-// rows; see lib/cadence.js for the rules. Cached for a minute. No secrets.
+// Read-only. Derived from heartbeats, the Agent Registry, Task Board standing
+// rows and Routine Pauses.md; see lib/cadence.js for the rules. Cached for a
+// minute. No secrets.
 // ---------------------------------------------------------------------------
 let cadenceCache = { at: 0, data: null, pending: null };
 async function computeCadence() {
@@ -2230,21 +2231,31 @@ async function computeCadence() {
       const board = await vaultReader.getTaskBoard();
       const st = board.standing || {};
       standing = [...(st.scheduled || []), ...(st.active || []), ...(st.inactive || [])].map(t => ({
-        taskId: t.taskId, cadence: t.cadence, heartbeatJob: t.heartbeatJob, standingStatus: t.standingStatus, agent: t.agent,
+        taskId: t.taskId, cadence: t.cadence, heartbeatJob: t.heartbeatJob,
+        standingStatus: t.standingStatus, agent: t.agent, title: t.title, pauseMark: !!t.pauseMark,
       }));
     } catch (e) {
       standingAvailable = false;
       console.warn('[cadence] task board unavailable, using heartbeat intervals only: ' + e.message);
     }
+    let routinePausesText = '';
+    let pausesAvailable = true;
+    try {
+      routinePausesText = await vaultReader.getFile('03 - Agents/Coordination/Routine Pauses.md');
+    } catch (e) {
+      pausesAvailable = false;
+      if (e.code !== 'ENOENT') console.warn('[cadence] routine pauses unavailable: ' + e.message);
+    }
     const rules = (instanceConfig.readInstanceConfig() || {}).heartbeatKeyRules || [];
     const data = cadenceLib.buildCadence({
-      registry, registryText, heartbeats, standing,
+      registry, registryText, heartbeats, standing, routinePausesText,
       retiredPolicy: alertPolicyLib.loadRetiredPolicy(),
       deriveKeys: reg => deriveHeartbeatKeys(reg, rules),
       matchRetired: alertPolicyLib.matchRetired,
       now: Date.now(),
     });
     data.standingAvailable = standingAvailable;
+    data.pausesAvailable = pausesAvailable;
     cadenceCache = { at: Date.now(), data, pending: null };
     return data;
   })().catch(err => { cadenceCache.pending = null; throw err; });
@@ -2259,7 +2270,8 @@ app.get('/api/swarm/cadence', async (req, res) => {
     if (!want) return res.json(data);
     const agents = data.agents.filter(a => a.name.toLowerCase() === want);
     const flags = data.flags.filter(f => f.agent.toLowerCase() === want);
-    res.json(Object.assign({}, data, { agents, flags, filteredTo: want }));
+    const paused = (data.paused || []).filter(p => p.agent.toLowerCase() === want);
+    res.json(Object.assign({}, data, { agents, flags, paused, filteredTo: want }));
   } catch (err) {
     console.error('[swarm/cadence] error:', err.message);
     res.status(500).json({ error: 'Cadence could not be computed' });

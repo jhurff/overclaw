@@ -31,6 +31,8 @@
 .cd-job { font-weight: 600; overflow-wrap: anywhere; }
 .cd-why td { border-top: 0; padding-top: 0; color: var(--oc-text-muted); font-size: 0.78rem; overflow-wrap: anywhere; }
 .cd-ev { margin: 0.25rem 0 0; padding-left: 1.1rem; }
+.cd-paused-list { margin: 0.25rem 0 0.5rem; padding-left: 1.1rem; }
+.cd-paused-list li { margin: 0.15rem 0; color: var(--oc-text); font-size: 0.8rem; overflow-wrap: anywhere; }
 .cd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .cd-pill {
   display: inline-block; font-size: 0.72rem; font-weight: 700; line-height: 1.5;
