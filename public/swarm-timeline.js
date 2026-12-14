@@ -598,28 +598,49 @@
   }
 
   /**
-   * Jump the playhead. Clears in-flight reactor/feed packages so rewind/ff stay coherent.
-   * opts.pause: stop playback after the seek (scrubber release).
+   * Jump the playhead.
+   * opts.pause: stop playback after the seek.
+   * opts.scrub: live scrub — push traversed events to the reactor so the swarm
+   *   animates at drag speed (forward = stream those events; back = hard reset).
    */
   function seek(t, opts) {
     if (!rp.on) return;
-    if (opts && opts.pause) {
+    opts = opts || {};
+    if (opts.pause) {
       rp.playing = false;
       cancelAnimationFrame(rp.raf);
     }
-    rp.t = Math.max(rp.a, Math.min(rp.b, t));
+    var from = rp.t;
+    var next = Math.max(rp.a, Math.min(rp.b, t));
+    var goingBack = next < from - 1;
+    var fromIdx = rp.idx;
+    rp.t = next;
     rp.idx = lowerBound(rp.t);
     rp.lo = lowerBound(rp.t - 60000);
     rp.last = 0;
     var label = hhmm(rp.t, true);
-    emit({ action: 'seek', label: label, t: rp.t, a: rp.a, b: rp.b, playing: rp.playing });
-    if (window.OCFeed && window.OCFeed.resetReplay) window.OCFeed.resetReplay(label);
-    // Seed the feed with the minute before the playhead so rewind is not a blank list.
-    var seed = rp.events.slice(rp.lo, rp.idx);
-    if (seed.length && window.OCFeed && window.OCFeed.replayPush) window.OCFeed.replayPush(seed);
+
+    if (opts.scrub && !goingBack && next >= from) {
+      // Soft forward scrub: keep reactor state, stream the events we just crossed.
+      var burst = rp.events.slice(fromIdx, rp.idx);
+      if (burst.length) {
+        emit({ action: 'events', events: burst, scrub: true, t: rp.t });
+        if (window.OCFeed && window.OCFeed.replayPush) window.OCFeed.replayPush(burst);
+      }
+      emit({ action: 'tick', label: label, epm: rp.idx - rp.lo, t: rp.t, a: rp.a, b: rp.b, playing: false });
+      if (window.OCFeed && window.OCFeed.setReplayLabel) window.OCFeed.setReplayLabel(label);
+    } else {
+      // Hard seek (rewind, skip, or scrub jump back): reset, then seed reactor at playhead.
+      emit({ action: 'seek', label: label, t: rp.t, a: rp.a, b: rp.b, playing: rp.playing });
+      if (window.OCFeed && window.OCFeed.resetReplay) window.OCFeed.resetReplay(label);
+      var seed = rp.events.slice(rp.lo, rp.idx);
+      if (seed.length && window.OCFeed && window.OCFeed.replayPush) window.OCFeed.replayPush(seed);
+      // Seed bags from the lookback window; flash the tip so the stage is never blank.
+      if (seed.length) emit({ action: 'events', events: seed, scrub: true, seed: true, t: rp.t });
+      pushTick();
+    }
     draw();
     setMode();
-    pushTick();
   }
 
   function skip(ms) {

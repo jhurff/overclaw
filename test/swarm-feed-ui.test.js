@@ -256,11 +256,11 @@ test('live feed panel, polling and roster status', { timeout: 120000, skip: !CHR
     const tFwd = await page.evaluate(() => window.OCTimeline._state().t);
     assert.ok(tFwd >= tBack + 29e3, 'fwd 30s ' + tBack + ' -> ' + tFwd);
 
-    // Scrubber: drag to the start of the track, release stays paused until Play.
+    // Scrubber: mouse grab pauses; live scrub seek streams crossed events onto the reactor.
     const mid = await page.evaluate(() => {
       const track = document.querySelector('#rx-root .rx-scrub-track');
       const r = track.getBoundingClientRect();
-      return { x: r.left + r.width * 0.15, y: r.top + r.height / 2, a: window.OCTimeline._state().a };
+      return { x: r.left + r.width * 0.15, y: r.top + r.height / 2, a: window.OCTimeline._state().a, b: window.OCTimeline._state().b };
     });
     await page.mouse.move(mid.x, mid.y);
     await page.mouse.down();
@@ -268,6 +268,20 @@ test('live feed panel, polling and roster status', { timeout: 120000, skip: !CHR
     const afterScrub = await page.evaluate(() => window.OCTimeline._state());
     assert.equal(afterScrub.playing, false, 'release scrub stays paused');
     assert.ok(afterScrub.t <= mid.a + (afterScrub.b - afterScrub.a) * 0.25, 'scrub moved playhead near start');
+
+    // Seeded activity sits near "now" — scrub across the last minute so the reactor lights up.
+    const scrubbed = await page.evaluate(() => {
+      const st = window.OCTimeline._state();
+      const before = window.OCReactor._debug().replayCount;
+      window.OCTimeline.seek(st.b - 90e3, { pause: true, scrub: true });
+      const midCount = window.OCReactor._debug().replayCount;
+      window.OCTimeline.seek(st.b - 500, { pause: true, scrub: true });
+      const after = window.OCReactor._debug().replayCount;
+      return { before, midCount, after, playing: window.OCTimeline._state().playing, t: window.OCTimeline._state().t, b: st.b };
+    });
+    assert.equal(scrubbed.playing, false, 'scrub seek stays paused');
+    assert.ok(scrubbed.after > scrubbed.midCount, 'forward scrub streams events onto the reactor');
+    assert.ok(scrubbed.after >= 1, 'scrub left reactor activity to inspect');
     await page.click('#rx-root .rx-scrub-btn[aria-label="Play replay"]');
     await page.waitForFunction(() => window.OCTimeline._state().playing === true, { timeout: 3000 });
 
