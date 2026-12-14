@@ -35,7 +35,7 @@ Project settings (Settings > General and Git):
 | Setting | Value |
 |---|---|
 | Git repository | jhurff/overclaw |
-| Production branch | `luther/overclaw-demo` (until it is merged) |
+| Production branch | `main` (the same branch H2FClanker2 deploys, so both platforms always run the latest app) |
 | Root directory | repository root (leave blank) |
 | Framework preset | Other (an auto-detected Express preset is fine; `vercel.json` decides) |
 | Build command | leave empty (there is no build step) |
@@ -44,6 +44,8 @@ Project settings (Settings > General and Git):
 | Node.js version | 22.x |
 | Environment variables | none |
 | Deployment protection | off for Production, so the demo is public |
+
+The Vercel build and the H2FClanker2 deploy both follow `main`. Demo mode is never on by default: only `api/index.js` (the Vercel entry, never used by `node index.js` on H2FClanker2) sets `DEMO_MODE=true`.
 
 Then add the domain under Domains and create the CNAME Vercel shows. Do not add secrets to this project.
 
