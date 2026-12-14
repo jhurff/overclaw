@@ -482,7 +482,7 @@
         b = Math.min(d.to, a + d.bucketMs);
       }
       select(a, b);
-      if (rp.on) seek(a);
+      if (rp.on) seek(a, { pause: true });
       ev.preventDefault();
     });
     cv.addEventListener('pointercancel', function () { st.drag = null; draw(); });
@@ -590,22 +590,29 @@
       rp.events = evs;
       rp.idx = 0; rp.lo = 0; rp.last = 0; rp.lastTick = 0;
       if (window.OCFeed && window.OCFeed.enterReplay) window.OCFeed.enterReplay(hhmm(a, true));
-      emit({ action: 'start', label: hhmm(a, true) });
+      emit({ action: 'start', label: hhmm(a, true), t: a, a: a, b: b, playing: true });
       setMode();
       renderNote();
       rp.raf = requestAnimationFrame(step);
     }).catch(function (e) { els.note.textContent = 'Replay failed (' + e.message + ')'; });
   }
 
-  /** Jump the playhead. Clears in-flight reactor/feed packages so rewind/ff stay coherent. */
-  function seek(t) {
+  /**
+   * Jump the playhead. Clears in-flight reactor/feed packages so rewind/ff stay coherent.
+   * opts.pause: stop playback after the seek (scrubber release).
+   */
+  function seek(t, opts) {
     if (!rp.on) return;
+    if (opts && opts.pause) {
+      rp.playing = false;
+      cancelAnimationFrame(rp.raf);
+    }
     rp.t = Math.max(rp.a, Math.min(rp.b, t));
     rp.idx = lowerBound(rp.t);
     rp.lo = lowerBound(rp.t - 60000);
     rp.last = 0;
     var label = hhmm(rp.t, true);
-    emit({ action: 'seek', label: label });
+    emit({ action: 'seek', label: label, t: rp.t, a: rp.a, b: rp.b, playing: rp.playing });
     if (window.OCFeed && window.OCFeed.resetReplay) window.OCFeed.resetReplay(label);
     // Seed the feed with the minute before the playhead so rewind is not a blank list.
     var seed = rp.events.slice(rp.lo, rp.idx);
@@ -617,7 +624,7 @@
 
   function skip(ms) {
     if (!rp.on || !ms) return;
-    seek(rp.t + ms);
+    seek(rp.t + ms, { pause: true });
   }
 
   function lowerBound(t) {
@@ -629,7 +636,10 @@
   function pushTick() {
     while (rp.lo < rp.idx && rp.events[rp.lo].ts < rp.t - 60000) rp.lo++;
     var label = hhmm(rp.t, true);
-    emit({ action: 'tick', label: label, epm: rp.idx - rp.lo });
+    emit({
+      action: 'tick', label: label, epm: rp.idx - rp.lo,
+      t: rp.t, a: rp.a, b: rp.b, playing: rp.playing,
+    });
     if (window.OCFeed && window.OCFeed.setReplayLabel) window.OCFeed.setReplayLabel(label);
   }
 

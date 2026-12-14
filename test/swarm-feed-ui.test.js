@@ -243,6 +243,10 @@ test('live feed panel, polling and roster status', { timeout: 120000, skip: !CHR
     await page.waitForFunction(() => window.OCReactor._debug().replayCount >= 1
       && document.querySelectorAll('#lf-root .lf-item').length >= 1, { timeout: 15000 });
     assert.ok(await page.$('#rx-timeline .tl-skip'));
+    await page.waitForFunction(() => {
+      const s = document.querySelector('#rx-root .rx-scrub');
+      return s && !s.hidden && window.OCReactor._debug().scrub;
+    }, { timeout: 5000 });
     await page.evaluate(() => window.OCTimeline.pause());
     const t0 = await page.evaluate(() => window.OCTimeline._state().t);
     await page.evaluate(() => window.OCTimeline.skip(-30e3));
@@ -251,9 +255,26 @@ test('live feed panel, polling and roster status', { timeout: 120000, skip: !CHR
     await page.evaluate(() => window.OCTimeline.skip(30e3));
     const tFwd = await page.evaluate(() => window.OCTimeline._state().t);
     assert.ok(tFwd >= tBack + 29e3, 'fwd 30s ' + tBack + ' -> ' + tFwd);
+
+    // Scrubber: drag to the start of the track, release stays paused until Play.
+    const mid = await page.evaluate(() => {
+      const track = document.querySelector('#rx-root .rx-scrub-track');
+      const r = track.getBoundingClientRect();
+      return { x: r.left + r.width * 0.15, y: r.top + r.height / 2, a: window.OCTimeline._state().a };
+    });
+    await page.mouse.move(mid.x, mid.y);
+    await page.mouse.down();
+    await page.mouse.up();
+    const afterScrub = await page.evaluate(() => window.OCTimeline._state());
+    assert.equal(afterScrub.playing, false, 'release scrub stays paused');
+    assert.ok(afterScrub.t <= mid.a + (afterScrub.b - afterScrub.a) * 0.25, 'scrub moved playhead near start');
+    await page.click('#rx-root .rx-scrub-btn[aria-label="Play replay"]');
+    await page.waitForFunction(() => window.OCTimeline._state().playing === true, { timeout: 3000 });
+
     await page.evaluate(() => window.OCTimeline.live());
     await page.waitForFunction(() => /LIVE/.test(document.querySelector('.lf-live').textContent)
       && !window.OCReactor._debug().replay && /LIVE/.test(document.querySelector('#rx-timeline .tl-mode').textContent), { timeout: 5000 });
+    assert.equal(await page.evaluate(() => document.querySelector('#rx-root .rx-scrub').hidden), true);
 
     // Agent detail page: gated, shows tasks with document links.
     const lockedAgent = await fetch(base + '/agent?name=agent-a', { redirect: 'manual', headers: { accept: 'text/html' } });

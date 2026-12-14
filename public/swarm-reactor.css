@@ -53,6 +53,56 @@ html[data-theme="matrix"] .rx-count-label { color: var(--oc-text-muted); }
 a.rx-ticker[href] { pointer-events: auto; cursor: pointer; }
 a.rx-ticker[href]:hover { border-color: var(--rx-accent); }
 a.rx-ticker[href] .rx-tk-target { text-decoration: underline; text-decoration-color: var(--rx-accent-soft); }
+/* Replay scrubber: pinned to the reactor stage so transport does not jump with the side panel. */
+.rx-scrub {
+  position: absolute; z-index: 5; left: 12px; right: 12px; bottom: 10px;
+  display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;
+  padding: 8px 10px; box-sizing: border-box;
+  border: 1px solid var(--rx-accent-soft); border-radius: 10px;
+  background: rgba(0, 0, 0, 0.78); backdrop-filter: blur(6px);
+  font-size: 11px; color: #f2efe8; pointer-events: auto;
+}
+.rx-scrub[hidden] { display: none; }
+.rx-scrubbing .rx-ticker { bottom: 62px; max-width: calc(100% - 48px); }
+.rx-scrub-btn {
+  flex: none; font: inherit; font-size: 11px; color: #f2efe8; cursor: pointer;
+  background: rgba(0, 0, 0, 0.55); border: 1px solid var(--rx-accent-soft);
+  border-radius: 6px; min-height: 32px; min-width: 36px; padding: 0 8px;
+}
+.rx-scrub-btn:hover { border-color: var(--rx-accent); }
+.rx-scrub-btn:focus-visible { outline: 2px solid var(--rx-accent); outline-offset: 2px; }
+.rx-scrub-btn[aria-pressed="true"] { background: var(--rx-accent); color: #000; border-color: var(--rx-accent); font-weight: 700; }
+.rx-scrub-live { letter-spacing: .06em; text-transform: uppercase; }
+.rx-scrub-track {
+  position: relative; flex: 1 1 120px; min-width: 80px; height: 28px; cursor: grab;
+  touch-action: none; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08); border: 1px solid var(--rx-accent-soft);
+}
+.rx-scrub.is-dragging .rx-scrub-track, .rx-scrub-track:active { cursor: grabbing; }
+.rx-scrub-fill {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 0;
+  border-radius: inherit; background: rgba(255, 154, 60, 0.45); pointer-events: none;
+}
+html[data-theme="matrix"] .rx-scrub-fill { background: color-mix(in srgb, var(--oc-accent) 45%, transparent); }
+.rx-scrub-thumb {
+  position: absolute; top: 50%; left: 0; width: 16px; height: 16px;
+  margin-left: -8px; margin-top: -8px; border-radius: 50%;
+  background: var(--rx-accent); border: 2px solid #fff; box-shadow: 0 0 10px var(--rx-accent-soft);
+  pointer-events: none;
+}
+.rx-scrub-time {
+  flex: none; min-width: 4.8rem; font-variant-numeric: tabular-nums; font-weight: 700;
+  letter-spacing: .04em; color: var(--rx-accent);
+}
+.rx-scrub-range {
+  flex: none; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  opacity: .7; font-variant-numeric: tabular-nums; font-size: 10px;
+}
+@media (max-width: 639px) {
+  .rx-scrub { left: 8px; right: 8px; bottom: 8px; gap: 6px; padding: 6px 8px; }
+  .rx-scrub-range { display: none; }
+  .rx-scrubbing .rx-ticker { bottom: 56px; }
+}
 .rx-tip {
   position: absolute; z-index: 4; pointer-events: none; max-width: 280px;
   padding: 6px 9px; border: 1px solid var(--rx-accent); border-radius: 6px;
