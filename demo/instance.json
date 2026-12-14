@@ -1,0 +1,330 @@
+{
+  "_readme": "Demo instance config for the fictional Harbor Supply Co. sample swarm. Every name, address and IP here is invented (192.0.2.0/24 is the documentation range). Used only when DEMO_MODE=true.",
+  "operatorName": "Harbor Supply Co.",
+  "operatorNames": [
+    "Harbor Supply Co."
+  ],
+  "swarmName": "Harbor Supply agent swarm (demo)",
+  "securityAuditLogUrl": "",
+  "overclawLogsDir": "",
+  "webhookHostAllowlist": [],
+  "network": {
+    "localhostIp": "127.0.0.1",
+    "localnetIp": "192.0.2.10",
+    "privateWanIp": "",
+    "publicWanIp": ""
+  },
+  "nodes": [
+    {
+      "name": "Harbor-HQ",
+      "os": "Ubuntu 24.04 LTS",
+      "ip": "192.0.2.10",
+      "tailscale": null,
+      "agents": [
+        "Marlin (OpenClaw)"
+      ],
+      "hbKey": "Harbor-HQ",
+      "color": "#22c55e",
+      "desc": "Primary agent host at headquarters. Runs the chief of staff agent.",
+      "links": [
+        {
+          "label": "Agent Activity",
+          "href": "/activity?agent=Marlin"
+        }
+      ]
+    },
+    {
+      "name": "Harbor-Sales",
+      "os": "macOS",
+      "ip": "192.0.2.21",
+      "tailscale": null,
+      "agents": [
+        "Skipper (Claude Cowork)"
+      ],
+      "hbKey": "Harbor-Sales",
+      "color": "#3b82f6",
+      "desc": "Sales team laptop. Pipeline, quotes and dealer follow-ups.",
+      "links": [
+        {
+          "label": "Agent Activity",
+          "href": "/activity?agent=Skipper"
+        }
+      ]
+    },
+    {
+      "name": "Harbor-Cloud",
+      "os": "Managed cloud runtime",
+      "ip": "192.0.2.30",
+      "tailscale": null,
+      "agents": [
+        "Beacon (Cloud agent)"
+      ],
+      "hbKey": "Harbor-Cloud",
+      "color": "#f97316",
+      "desc": "Cloud-hosted support agent. Works the shared support queue.",
+      "links": [
+        {
+          "label": "Agent Activity",
+          "href": "/activity?agent=Beacon"
+        }
+      ]
+    },
+    {
+      "name": "Harbor-Finance",
+      "os": "Windows 11",
+      "ip": "192.0.2.43",
+      "tailscale": null,
+      "agents": [
+        "Ledger (Cursor)"
+      ],
+      "hbKey": "Harbor-Finance",
+      "color": "#a855f7",
+      "desc": "Finance desk PC. Weekly and daily reporting.",
+      "links": [
+        {
+          "label": "Agent Activity",
+          "href": "/activity?agent=Ledger"
+        }
+      ]
+    },
+    {
+      "name": "Harbor-Warehouse",
+      "os": "Ubuntu 24.04 LTS",
+      "ip": "192.0.2.50",
+      "tailscale": null,
+      "agents": [
+        "Anchor (OpenClaw)"
+      ],
+      "hbKey": "Harbor-Warehouse",
+      "color": "#eab308",
+      "desc": "Warehouse mini PC. Stock levels, reorder points and supplier POs.",
+      "links": [
+        {
+          "label": "Agent Activity",
+          "href": "/activity?agent=Anchor"
+        }
+      ]
+    }
+  ],
+  "defaultAgentMapKey": "Harbor-HQ",
+  "agentMap": {
+    "Harbor-HQ": {
+      "key": "marlin",
+      "label": "Marlin — OpenClaw / Harbor-HQ",
+      "canWake": false,
+      "inferPatterns": [
+        "marlin"
+      ]
+    },
+    "Harbor-HQ/Marlin": {
+      "key": "marlin",
+      "label": "Marlin — OpenClaw / Harbor-HQ",
+      "canWake": false,
+      "inferPatterns": [
+        "marlin"
+      ]
+    },
+    "Harbor-Sales": {
+      "key": "skipper",
+      "label": "Skipper — Claude Cowork / Harbor-Sales",
+      "canWake": false,
+      "inferPatterns": [
+        "skipper"
+      ]
+    },
+    "Harbor-Sales/Skipper": {
+      "key": "skipper",
+      "label": "Skipper — Claude Cowork / Harbor-Sales",
+      "canWake": false,
+      "inferPatterns": [
+        "skipper"
+      ]
+    },
+    "Harbor-Cloud": {
+      "key": "beacon",
+      "label": "Beacon — Cloud agent / Harbor-Cloud",
+      "canWake": false,
+      "inferPatterns": [
+        "beacon"
+      ]
+    },
+    "Harbor-Cloud/Beacon": {
+      "key": "beacon",
+      "label": "Beacon — Cloud agent / Harbor-Cloud",
+      "canWake": false,
+      "inferPatterns": [
+        "beacon"
+      ]
+    },
+    "Harbor-Finance": {
+      "key": "ledger",
+      "label": "Ledger — Cursor / Harbor-Finance",
+      "canWake": false,
+      "inferPatterns": [
+        "ledger"
+      ]
+    },
+    "Harbor-Finance/Ledger": {
+      "key": "ledger",
+      "label": "Ledger — Cursor / Harbor-Finance",
+      "canWake": false,
+      "inferPatterns": [
+        "ledger"
+      ]
+    },
+    "Harbor-Warehouse": {
+      "key": "anchor",
+      "label": "Anchor — OpenClaw / Harbor-Warehouse",
+      "canWake": false,
+      "inferPatterns": [
+        "anchor"
+      ]
+    },
+    "Harbor-Warehouse/Anchor": {
+      "key": "anchor",
+      "label": "Anchor — OpenClaw / Harbor-Warehouse",
+      "canWake": false,
+      "inferPatterns": [
+        "anchor"
+      ]
+    }
+  },
+  "agentsList": [
+    {
+      "key": "marlin",
+      "label": "Marlin — OpenClaw / Harbor-HQ",
+      "canWake": false
+    },
+    {
+      "key": "skipper",
+      "label": "Skipper — Claude Cowork / Harbor-Sales",
+      "canWake": false
+    },
+    {
+      "key": "beacon",
+      "label": "Beacon — Cloud agent / Harbor-Cloud",
+      "canWake": false
+    },
+    {
+      "key": "ledger",
+      "label": "Ledger — Cursor / Harbor-Finance",
+      "canWake": false
+    },
+    {
+      "key": "anchor",
+      "label": "Anchor — OpenClaw / Harbor-Warehouse",
+      "canWake": false
+    }
+  ],
+  "agentDisplay": {
+    "marlin": "Marlin",
+    "skipper": "Skipper",
+    "beacon": "Beacon",
+    "ledger": "Ledger",
+    "anchor": "Anchor",
+    "operator": "Operator"
+  },
+  "heartbeatAgents": {
+    "Marlin": [
+      "Harbor-HQ/Marlin",
+      "Harbor-HQ"
+    ],
+    "Skipper": [
+      "Harbor-Sales/Skipper",
+      "Harbor-Sales"
+    ],
+    "Beacon": [
+      "Harbor-Cloud/Beacon",
+      "Harbor-Cloud"
+    ],
+    "Ledger": [
+      "Harbor-Finance/Ledger",
+      "Harbor-Finance"
+    ],
+    "Anchor": [
+      "Harbor-Warehouse/Anchor",
+      "Harbor-Warehouse"
+    ]
+  },
+  "agentHbKeys": {
+    "Marlin": "Harbor-HQ/Marlin",
+    "Skipper": "Harbor-Sales/Skipper",
+    "Beacon": "Harbor-Cloud/Beacon",
+    "Ledger": "Harbor-Finance/Ledger",
+    "Anchor": "Harbor-Warehouse/Anchor"
+  },
+  "activityActors": {
+    "marlin": {
+      "emoji": "🧭",
+      "color": "#22c55e",
+      "label": "Marlin"
+    },
+    "skipper": {
+      "emoji": "⚓",
+      "color": "#3b82f6",
+      "label": "Skipper"
+    },
+    "beacon": {
+      "emoji": "🛟",
+      "color": "#f97316",
+      "label": "Beacon"
+    },
+    "ledger": {
+      "emoji": "📊",
+      "color": "#a855f7",
+      "label": "Ledger"
+    },
+    "anchor": {
+      "emoji": "📦",
+      "color": "#eab308",
+      "label": "Anchor"
+    },
+    "operator": {
+      "emoji": "👤",
+      "color": "#6366f1",
+      "label": "Operator"
+    },
+    "agent": {
+      "emoji": "🤖",
+      "color": "#6b7280",
+      "label": "Agent"
+    }
+  },
+  "agentMeta": {
+    "Marlin": {
+      "emoji": "🧭",
+      "color": "#22c55e"
+    },
+    "Skipper": {
+      "emoji": "⚓",
+      "color": "#3b82f6"
+    },
+    "Beacon": {
+      "emoji": "🛟",
+      "color": "#f97316"
+    },
+    "Ledger": {
+      "emoji": "📊",
+      "color": "#a855f7"
+    },
+    "Anchor": {
+      "emoji": "📦",
+      "color": "#eab308"
+    }
+  },
+  "agentColors": {
+    "marlin": "#22c55e",
+    "skipper": "#3b82f6",
+    "beacon": "#f97316",
+    "ledger": "#a855f7",
+    "anchor": "#eab308"
+  },
+  "kanbanOwners": [
+    "marlin",
+    "skipper",
+    "beacon",
+    "ledger",
+    "anchor",
+    "main"
+  ]
+}
