@@ -2167,48 +2167,107 @@ app.post('/api/security/scan', async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// GET /api/swarm/summary — combined swarm snapshot (BrainStore-native)
+// GET /api/swarm/summary — slim swarm snapshot for Reactor + /swarm screens
+// Full board / heartbeats: GET /api/swarm/taskboard and /api/swarm/heartbeats
 // ---------------------------------------------------------------------------
+const {
+  buildSummaryPayload,
+  paginate: paginateSwarm,
+} = require('./lib/swarmSummary');
+
+async function loadSwarmBoardAndAgents() {
+  let taskBoard = { inbox:[], inProgress:[], blocked:[], done:[], parked:[], standing:{ scheduled:[], active:[], inactive:[] }, stats:{} };
+  let agents = [];
+  if (vaultReader) {
+    try { taskBoard = await vaultReader.getTaskBoard(); }
+    catch (e) { console.warn('[swarm/summary] task board: ' + e.message); }
+    try { agents = await vaultReader.getAgentRegistry(); }
+    catch (e) { console.warn('[swarm/summary] agents: ' + e.message); }
+  }
+  const now = Date.now();
+  (taskBoard.inProgress || []).forEach(t => flagStuckTask(t, now));
+  if (taskBoard.stats) taskBoard.stats.stuck = (taskBoard.inProgress||[]).filter(t=>t.isStuck).length;
+  return { taskBoard, agents };
+}
+
+async function loadSwarmHeartbeatsHeatmapAlerts() {
+  let heartbeats = [], heatmap = { days:[], agents:[] }, alerts = [];
+  if (vaultReader) {
+    [heartbeats, heatmap, alerts] = await Promise.all([
+      vaultReader.getHeartbeats({ limit: 200 }).catch(() => []),
+      vaultReader.getActivityHeatmap().catch(() => ({ days:[], agents:[] })),
+      vaultReader.getAlerts().catch(() => []),
+    ]);
+  }
+  const lastHeartbeat = {};
+  for (const hb of heartbeats) {
+    const key = hb.subAgent ? `${hb.machine}/${hb.subAgent}` : hb.machine;
+    if (!lastHeartbeat[key] || (hb.date || '') > (lastHeartbeat[key].date || ''))
+      lastHeartbeat[key] = hb;
+  }
+  return { heartbeats, heatmap, alerts, lastHeartbeat };
+}
+
 app.get('/api/swarm/summary', async (req, res) => {
   try {
-    // Task board + agent registry from BrainStore
-    let taskBoard = { inbox:[], inProgress:[], blocked:[], done:[], parked:[], standing:{ scheduled:[], active:[], inactive:[] }, stats:{} };
-    let agents = [];
-    if (vaultReader) {
-      try { taskBoard = await vaultReader.getTaskBoard(); }
-      catch (e) { console.warn('[swarm/summary] task board: ' + e.message); }
-      try { agents = await vaultReader.getAgentRegistry(); }
-      catch (e) { console.warn('[swarm/summary] agents: ' + e.message); }
-    }
-
-    // Heartbeats, heatmap, and alerts come from the same reader (brain.db, filesystem fallback)
-    let heartbeats = [], heatmap = { days:[], agents:[] }, alerts = [];
-    if (vaultReader) {
-      [heartbeats, heatmap, alerts] = await Promise.all([
-        vaultReader.getHeartbeats({ limit: 200 }).catch(() => []),
-        vaultReader.getActivityHeatmap().catch(() => ({ days:[], agents:[] })),
-        vaultReader.getAlerts().catch(() => []),
-      ]);
-    }
-
-    // Last-heartbeat-per-machine map
-    const lastHeartbeat = {};
-    for (const hb of heartbeats) {
-      const key = hb.subAgent ? `${hb.machine}/${hb.subAgent}` : hb.machine;
-      if (!lastHeartbeat[key] || (hb.date || '') > (lastHeartbeat[key].date || ''))
-        lastHeartbeat[key] = hb;
-    }
-
-    // Flag stuck in-progress tasks (>48h with no deadline)
-    const now = Date.now();
-    (taskBoard.inProgress || []).forEach(t => flagStuckTask(t, now));
-    if (taskBoard.stats) taskBoard.stats.stuck = (taskBoard.inProgress||[]).filter(t=>t.isStuck).length;
-
+    const [{ taskBoard, agents }, { heatmap, alerts, lastHeartbeat }] = await Promise.all([
+      loadSwarmBoardAndAgents(),
+      loadSwarmHeartbeatsHeatmapAlerts(),
+    ]);
     const brainStats = brainStore ? brainStore.stats() : null;
-
-    res.json({ taskBoard, agents, heartbeats, heatmap, alerts, lastHeartbeat, brainStats, brainActivity: brainStore ? brainStore.getAgentActivitySummary() : [] });
+    const brainActivity = brainStore ? brainStore.getAgentActivitySummary() : [];
+    // Slim: no full heartbeats array, done/notes capped (TASK-20261215-008).
+    res.json(buildSummaryPayload({
+      taskBoard, agents, heatmap, alerts, lastHeartbeat, brainStats, brainActivity,
+    }));
   } catch (err) {
     console.error('[swarm/summary] error:', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/swarm/taskboard?column=&cursor=&limit= — full board, paginated (read-only)
+app.get('/api/swarm/taskboard', async (req, res) => {
+  try {
+    const { taskBoard } = await loadSwarmBoardAndAgents();
+    const column = String(req.query.column || '').trim();
+    const cursor = Number(req.query.cursor || 0);
+    const limit = Number(req.query.limit || 50);
+    if (column) {
+      const items = taskBoard[column];
+      if (!Array.isArray(items)) {
+        return res.status(400).json({ error: 'Unknown column', column });
+      }
+      return res.json({ column, ...paginateSwarm(items, { cursor, limit }) });
+    }
+    res.json({
+      stats: taskBoard.stats || {},
+      source: taskBoard.source,
+      standing: taskBoard.standing,
+      columns: {
+        inbox: paginateSwarm(taskBoard.inbox || [], { cursor, limit }),
+        inProgress: paginateSwarm(taskBoard.inProgress || [], { cursor, limit }),
+        blocked: paginateSwarm(taskBoard.blocked || [], { cursor, limit }),
+        parked: paginateSwarm(taskBoard.parked || [], { cursor, limit }),
+        done: paginateSwarm(taskBoard.done || [], { cursor, limit }),
+      },
+      notes: paginateSwarm(taskBoard.notes || [], { cursor, limit }),
+    });
+  } catch (err) {
+    console.error('[swarm/taskboard] error:', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/swarm/heartbeats?cursor=&limit= — full heartbeat list, paginated (read-only)
+app.get('/api/swarm/heartbeats', async (req, res) => {
+  try {
+    const { heartbeats, lastHeartbeat } = await loadSwarmHeartbeatsHeatmapAlerts();
+    const cursor = Number(req.query.cursor || 0);
+    const limit = Number(req.query.limit || 50);
+    res.json({ lastHeartbeat, ...paginateSwarm(heartbeats, { cursor, limit }) });
+  } catch (err) {
+    console.error('[swarm/heartbeats] error:', err.message);
     res.status(500).json({ error: err.message });
   }
 });
