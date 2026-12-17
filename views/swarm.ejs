@@ -283,9 +283,24 @@
     .al-src-na    { background:rgba(220,38,38,0.25); color:var(--oc-danger-text); }
     .al-src-hberr { background:rgba(202,138,4,0.2);  color:var(--oc-warning-text); }
     .al-date    { color:var(--oc-text-muted); font-size:0.7rem; white-space:nowrap; }
+    .al-owner   { font-weight:600; color:var(--oc-text); font-size:0.75rem; white-space:nowrap; }
+    .al-age     { color:var(--oc-text-muted); font-size:0.7rem; white-space:nowrap; }
+    .al-tag-owner-check {
+      font-size:0.62rem; font-weight:600; border-radius:3px; padding:1px 6px;
+      white-space:nowrap; flex-shrink:0;
+      background:rgba(100,116,139,0.2); color:var(--oc-text-muted);
+      border:1px solid var(--oc-border);
+    }
     .al-open    { font-size:0.67rem; color:var(--oc-text-muted); white-space:nowrap; opacity:.7; }
     a.alert-item:hover .al-open { opacity:1; color:var(--oc-text-muted); }
     .no-alerts  { font-size:0.82rem; color:var(--oc-text-faint); padding:0.5rem 0; }
+    .alerts-resolved-wrap { margin-top:0.6rem; }
+    .alerts-resolved-wrap > summary {
+      cursor:pointer; font-size:0.75rem; font-weight:600; color:var(--oc-text-muted);
+      list-style:none; padding:0.25rem 0;
+    }
+    .alerts-resolved-wrap > summary::-webkit-details-marker { display:none; }
+    .alerts-resolved-wrap[open] > summary { color:var(--oc-text); margin-bottom:0.35rem; }
 
     /* ── Resolved / pending-verification alert row ── */
     .alert-item-resolved {
@@ -529,82 +544,101 @@
 
         /* alerts */
         const alerts = data.alerts || [];
-
-        // Top banner  -  separate active from pending-verification
-        const activeAlerts  = alerts.filter(a => !a.isResolved);
-        const pendingAlerts = alerts.filter(a => !!a.isResolved);
+        const counts = data.alertCounts || {
+          open: alerts.filter(a => !a.isResolved).length,
+          superseded: alerts.filter(a => a.isResolved && a.resolutionStatus === 'superseded').length,
+          resolved: alerts.filter(a => a.isResolved && a.resolutionStatus !== 'superseded').length,
+        };
+        const activeAlerts = alerts.filter(a => !a.isResolved);
+        const closedAlerts = alerts.filter(a => !!a.isResolved);
         const alertBanner   = document.getElementById('alert-banner');
         const abCountEl     = document.getElementById('ab-count');
         const abPendingEl   = document.getElementById('ab-pending-text');
         const alertSectCnt  = document.getElementById('alert-section-count');
         if (alerts.length > 0) {
           alertBanner.style.display = 'flex';
-          abCountEl.textContent = activeAlerts.length;
-          if (abPendingEl) abPendingEl.textContent = pendingAlerts.length > 0
-            ? ' · ' + pendingAlerts.length + ' pending verify' : '';
-          alertSectCnt.textContent = '(' + activeAlerts.length + ' active'
-            + (pendingAlerts.length > 0 ? ', ' + pendingAlerts.length + ' pending verify' : '') + ')';
+          abCountEl.textContent = counts.open;
+          const closedBits = [];
+          if (counts.superseded) closedBits.push(counts.superseded + ' superseded');
+          if (counts.resolved) closedBits.push(counts.resolved + ' resolved');
+          if (abPendingEl) abPendingEl.textContent = closedBits.length
+            ? ' · ' + closedBits.join(', ') : '';
+          alertSectCnt.textContent = '(' + counts.open + ' open'
+            + (closedBits.length ? ', ' + closedBits.join(', ') : '') + ')';
         } else {
           alertBanner.style.display = 'none';
           if (abPendingEl) abPendingEl.textContent = '';
           alertSectCnt.textContent = '';
         }
 
-        document.getElementById('alerts-container').innerHTML = alerts.length
-          ? '<div class="alert-list">' + alerts.map(a => {
-              const isRes      = !!a.isResolved;
-              const itemCls    = isRes ? 'alert-item-resolved' : 'alert-item';
-              const docPath    = a.relPath ? '08 - QA-and-Monitoring/Heartbeats/' + a.relPath : null;
-              const viewHref   = docPath ? `/vault/doc?path=${encodeURIComponent(docPath)}` : null;
-              const resolveHref = (!isRes && a.relPath) ? `/resolve?alert=${encodeURIComponent(a.relPath)}` : null;
-              const label      = (a.type || a.filename || '').replace(/[-_]/g,' ').trim();
-              // Build "AgentName: HostName" label for the machine column
-              const ALERT_AGENTS = Object.entries((window.__OC_HEARTBEAT_AGENTS__) || {}).map(([name, keys]) => ({ name, keys }));
-              const machineRaw  = a.machine !== 'unknown' ? a.machine : null;
-              const alertAgent  = ALERT_AGENTS.find(ag =>
-                machineRaw && ag.keys.some(k => machineRaw.toLowerCase().startsWith(k.split('/')[0].toLowerCase()))
-              );
-              const machineLabel = machineRaw
-                ? (alertAgent ? alertAgent.name + ': ' + machineRaw : machineRaw)
-                : '⚠️';
-              const srcCls     = isRes ? 'al-src-pending'
-                               : a.alertSource === 'needs-attention' ? 'al-src-na' : 'al-src-hberr';
-              const srcLbl     = isRes ? 'PENDING VERIFY'
-                               : a.alertSource === 'needs-attention' ? 'NEEDS-ATTN' : 'HB-ERROR';
-              const machineCls = isRes ? 'al-machine-res' : 'al-machine';
-              const typeCls    = isRes ? 'al-type-res'    : 'al-type';
-              const dateCls    = isRes ? 'al-date-res'    : 'al-date';
-              // Active items show error detail; resolved items show resolution note
-              const detail = (!isRes && a.alertDetail)
-                ? `<span class="al-detail">${a.alertDetail.replace(/</g,'&lt;').replace(/>/g,'&gt;')}</span>`
-                : '';
-              const resolvedMeta = isRes
-                ? '<span class="al-resolved-info">✓ '
-                  + (a.resolvedBy || 'Marked resolved').replace(/</g,'&lt;').replace(/>/g,'&gt;')
-                  + (a.resolvedAt ? ' · ' + fmtDate(a.resolvedAt) : '')
-                  + '  -  awaiting next clean run to confirm</span>'
-                  + (a.resolutionNote
-                    ? '<span class="al-resolution-note">'
-                      + a.resolutionNote.replace(/</g,'&lt;').replace(/>/g,'&gt;')
-                      + '</span>'
-                    : '')
-                : '';
-              const actions = (viewHref || resolveHref) ? `
-                <span class="al-actions">
-                  ${viewHref    ? `<a class="al-action-link al-action-view"    href="${viewHref}"    target="_blank">View</a>` : ''}
-                  ${resolveHref ? `<a class="al-action-link al-action-resolve" href="${resolveHref}">Resolve</a>` : ''}
-                </span>` : '';
-              return `<div class="${itemCls}">
-                <span class="${machineCls}">${machineLabel}</span>
-                <span class="al-src-badge ${srcCls}">${srcLbl}</span>
-                <span class="${typeCls}">${label}</span>
-                <span class="${dateCls}">${fmtDate(a.date)}</span>
-                ${actions}
-                ${detail}${resolvedMeta}
-              </div>`;
-            }).join('') + '</div>'
-          : '<div class="no-alerts">✅ No unhandled alerts</div>';
+        function renderAlertRow(a) {
+          const isRes      = !!a.isResolved;
+          const isSuperseded = isRes && a.resolutionStatus === 'superseded';
+          const itemCls    = isRes ? 'alert-item-resolved' : 'alert-item';
+          const docPath    = a.relPath ? '08 - QA-and-Monitoring/Heartbeats/' + a.relPath : null;
+          const viewHref   = docPath ? `/vault/doc?path=${encodeURIComponent(docPath)}` : null;
+          const resolveHref = (!isRes && a.relPath) ? `/resolve?alert=${encodeURIComponent(a.relPath)}` : null;
+          const label      = (a.type || a.filename || '').replace(/[-_]/g,' ').trim();
+          const owner      = a.owner || null;
+          const ageLabel   = a.ageLabel || (a.ageHours != null
+            ? (a.ageHours < 24 ? a.ageHours + 'h' : Math.floor(a.ageHours / 24) + 'd')
+            : null);
+          const srcCls     = isSuperseded ? 'al-src-pending'
+                           : isRes ? 'al-src-pending'
+                           : a.alertSource === 'needs-attention' ? 'al-src-na' : 'al-src-hberr';
+          const srcLbl     = isSuperseded ? 'SUPERSEDED'
+                           : isRes ? 'RESOLVED'
+                           : a.alertSource === 'needs-attention' ? 'NEEDS-ATTN' : 'HB-ERROR';
+          const machineCls = isRes ? 'al-machine-res' : 'al-machine';
+          const typeCls    = isRes ? 'al-type-res'    : 'al-type';
+          const dateCls    = isRes ? 'al-date-res'    : 'al-date';
+          const esc = (s) => String(s || '').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+          const detail = (!isRes && a.alertDetail)
+            ? `<span class="al-detail">${esc(a.alertDetail)}</span>`
+            : '';
+          const ownerCheck = (!isRes && a.needsOwnerCheck)
+            ? '<span class="al-tag-owner-check" title="Older than 72 hours with no newer heartbeat">needs owner check</span>'
+            : '';
+          let resolvedMeta = '';
+          if (isRes) {
+            const who = isSuperseded
+              ? (a.resolvedBy || 'newer OK heartbeat')
+              : (a.resolvedBy || 'Marked resolved');
+            resolvedMeta = '<span class="al-resolved-info">✓ resolved by ' + esc(who)
+              + (a.resolvedAt ? ' · ' + fmtDate(a.resolvedAt) : '')
+              + (isSuperseded ? '' : '')
+              + '</span>'
+              + (a.resolutionNote
+                ? '<span class="al-resolution-note">' + esc(a.resolutionNote) + '</span>'
+                : '');
+          }
+          const actions = (viewHref || resolveHref) ? `
+            <span class="al-actions">
+              ${viewHref    ? `<a class="al-action-link al-action-view"    href="${viewHref}"    target="_blank" rel="noopener">Heartbeat</a>` : ''}
+              ${resolveHref ? `<a class="al-action-link al-action-resolve" href="${resolveHref}">Resolve</a>` : ''}
+            </span>` : '';
+          return `<div class="${itemCls}">
+            <span class="al-owner">${esc(owner || 'unknown')}</span>
+            <span class="${machineCls}">${esc(a.machine || '')}</span>
+            <span class="al-src-badge ${srcCls}">${srcLbl}</span>
+            <span class="${typeCls}">${esc(label)}</span>
+            ${ageLabel ? `<span class="al-age" title="${esc(a.date || '')}">${esc(ageLabel)}</span>` : ''}
+            <span class="${dateCls}">${fmtDate(a.date)}</span>
+            ${ownerCheck}
+            ${actions}
+            ${detail}${resolvedMeta}
+          </div>`;
+        }
 
+        const openHtml = activeAlerts.length
+          ? '<div class="alert-list">' + activeAlerts.map(renderAlertRow).join('') + '</div>'
+          : '<div class="no-alerts">✅ No open alerts</div>';
+        const closedHtml = closedAlerts.length
+          ? '<details class="alerts-resolved-wrap"><summary>Resolved / superseded ('
+            + closedAlerts.length + ')</summary><div class="alert-list">'
+            + closedAlerts.map(renderAlertRow).join('') + '</div></details>'
+          : '';
+        document.getElementById('alerts-container').innerHTML = openHtml + closedHtml;
         /* heatmap */
         renderHeatmap(data.heatmap || { days: [], agents: [] });
 

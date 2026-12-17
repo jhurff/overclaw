@@ -111,6 +111,8 @@ describe('swarm summary diet', () => {
     assert.ok(Array.isArray(payload.taskBoard.blocked));
     assert.ok(Array.isArray(payload.taskBoard.done));
     assert.ok(Array.isArray(payload.alerts));
+    assert.ok(payload.alertCounts);
+    assert.equal(typeof payload.alertCounts.open, 'number');
     assert.ok(payload.heatmap);
     assert.ok(payload.lastHeartbeat);
     assert.ok(Array.isArray(payload.agents));
