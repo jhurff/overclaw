@@ -199,3 +199,55 @@ test('summary alertCounts and size budget with triage fields', () => {
   assert.deepEqual(payload.alertCounts, { open: 1, superseded: 1, resolved: 1 });
   assert.ok(Buffer.byteLength(JSON.stringify(payload)) < SUMMARY_SIZE_BUDGET);
 });
+
+test('review fix: no supersede across Grok-Bot agents that share a filename slug', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-triage-xagent-'));
+  const nowMs = Date.parse('2026-12-17T12:00:00-05:00');
+  writeHb(dir, 'Grok-Bot/Brad/2026-12-14-03-40-gunny-brief.md', hb({
+    job: 'gunny-brief', status: 'error', errors: '"brad brief failed"',
+  }));
+  writeHb(dir, 'Grok-Bot/Alec/2026-12-16-03-40-gunny-brief.md', hb({
+    job: 'gunny-brief', status: 'success', errors: 'none', extra: 'delivery_status: ok',
+  }));
+  const alerts = await new VaultReader(dir).getAlerts({ recentDays: 14, nowMs });
+  const brad = alerts.filter(a => a.relPath.startsWith('Grok-Bot/Brad/'));
+  assert.equal(brad.length, 1);
+  assert.equal(brad[0].isResolved, false, 'another agent\'s OK must not supersede');
+});
+
+test('review fix: same agent and same frontmatter job supersedes across different slugs; earlier same-day OK does not', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-triage-job-'));
+  const nowMs = Date.parse('2026-12-17T12:00:00-05:00');
+  writeHb(dir, 'Lex/2026-12-14-2000-prompts-table-not-live.md', hb({
+    job: 'prompts-table', status: 'error', errors: '"not live"',
+    extra: 'timestamp: 2026-12-14T20:00:00-05:00',
+  }));
+  writeHb(dir, 'Lex/2026-12-16-09-00-prompts-table-deployed.md', hb({
+    job: 'prompts-table', status: 'success', errors: 'none',
+    extra: 'delivery_status: ok\ntimestamp: 2026-12-16T09:00:00-05:00',
+  }));
+  // Same day, earlier than the error, date-only filename: must not supersede.
+  writeHb(dir, 'Lex/2026-12-14-prompts-table-build.md', hb({
+    job: 'prompts-table', status: 'success', errors: 'none',
+    extra: 'delivery_status: ok\ntimestamp: 2026-12-14T09:00:00-05:00',
+  }));
+  const alerts = await new VaultReader(dir).getAlerts({ recentDays: 14, nowMs });
+  const err = alerts.find(a => a.filename === '2026-12-14-2000-prompts-table-not-live.md');
+  assert.ok(err, 'error row present');
+  assert.equal(err.isResolved, true);
+  assert.equal(err.resolutionStatus, 'superseded');
+
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-triage-earlier-'));
+  writeHb(dir2, 'Lex/2026-12-14-2000-prompts-table-not-live.md', hb({
+    job: 'prompts-table', status: 'error', errors: '"not live"',
+    extra: 'timestamp: 2026-12-14T20:00:00-05:00',
+  }));
+  writeHb(dir2, 'Lex/2026-12-14-prompts-table-build.md', hb({
+    job: 'prompts-table', status: 'success', errors: 'none',
+    extra: 'delivery_status: ok\ntimestamp: 2026-12-14T09:00:00-05:00',
+  }));
+  const a2 = await new VaultReader(dir2).getAlerts({ recentDays: 14, nowMs });
+  const e2 = a2.find(a => a.filename === '2026-12-14-2000-prompts-table-not-live.md');
+  assert.ok(e2);
+  assert.equal(e2.isResolved, false, 'earlier same-day OK is not newer');
+});
