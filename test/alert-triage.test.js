@@ -251,3 +251,118 @@ test('review fix: same agent and same frontmatter job supersedes across differen
   assert.ok(e2);
   assert.equal(e2.isResolved, false, 'earlier same-day OK is not newer');
 });
+
+// ---- Peter review fixes (2026-12-17) ----
+const { heartbeatTime, provablyLater, parseHeartbeatTime } = require('../lib/alertTriage');
+
+test('peter: same "-heartbeat" slug, different frontmatter jobs: later OK does not supersede', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-peter-slug-'));
+  const nowMs = Date.parse('2026-12-17T12:00:00-05:00');
+  writeHb(dir, 'Grok-Bot/Peter/2026-12-16-10-00-heartbeat.md', hb({
+    job: 'siggy-deploy-watch', status: 'error', errors: '"deploy failed"',
+    extra: 'timestamp: 2026-12-16T10:00:00-05:00',
+  }));
+  writeHb(dir, 'Grok-Bot/Peter/2026-12-16-11-00-heartbeat.md', hb({
+    job: 'ship-list', status: 'success', errors: 'none',
+    extra: 'delivery_status: ok\ntimestamp: 2026-12-16T11:00:00-05:00',
+  }));
+  const alerts = await new VaultReader(dir).getAlerts({ recentDays: 14, nowMs });
+  const err = alerts.find(a => a.filename === '2026-12-16-10-00-heartbeat.md');
+  assert.ok(err, 'error row present');
+  assert.equal(err.isResolved, false, 'different job must not supersede');
+});
+
+test('peter: no slug, different frontmatter jobs: later OK does not supersede', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-peter-noslug-'));
+  const nowMs = Date.parse('2026-12-17T12:00:00-05:00');
+  writeHb(dir, 'Grok-Bot/Luther/2026-12-16-10-00.md', hb({
+    job: 'job-alpha', status: 'error', errors: '"alpha failed"',
+    extra: 'timestamp: 2026-12-16T10:00:00-05:00',
+  }));
+  writeHb(dir, 'Grok-Bot/Luther/2026-12-16-11-00.md', hb({
+    job: 'job-beta', status: 'success', errors: 'none',
+    extra: 'delivery_status: ok\ntimestamp: 2026-12-16T11:00:00-05:00',
+  }));
+  const alerts = await new VaultReader(dir).getAlerts({ recentDays: 14, nowMs });
+  const err = alerts.find(a => a.filename === '2026-12-16-10-00.md');
+  assert.ok(err, 'error row present');
+  assert.equal(err.isResolved, false, 'different job must not supersede');
+});
+
+test('peter: no slug, no frontmatter job: generic slug never matches', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-peter-generic-'));
+  const nowMs = Date.parse('2026-12-17T12:00:00-05:00');
+  writeHb(dir, 'Lex/2026-12-15-10-00.md', hb({ job: '', status: 'error', errors: '"failed"' }));
+  writeHb(dir, 'Lex/2026-12-16-11-00.md', hb({ job: '', status: 'success', errors: 'none', extra: 'delivery_status: ok' }));
+  const alerts = await new VaultReader(dir).getAlerts({ recentDays: 14, nowMs });
+  const err = alerts.find(a => a.filename === '2026-12-15-10-00.md');
+  assert.ok(err, 'error row present');
+  assert.equal(err.isResolved, false);
+});
+
+test('peter: date-only error with no timestamp is not superseded by an earlier same-day OK', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-peter-sameday-'));
+  const nowMs = Date.parse('2026-12-17T12:00:00-05:00');
+  // Error filename carries a time in its name but no frontmatter time; date-only OK earlier that day.
+  writeHb(dir, 'Lex/2026-12-15-sync-job.md', hb({
+    job: 'sync-job', status: 'success', errors: 'none',
+    extra: 'delivery_status: ok\ntimestamp: 2026-12-15T09:00:00-05:00',
+  }));
+  writeHb(dir, 'Lex/2026-12-15-sync-job-error.md', hb({ job: 'sync-job', status: 'error', errors: '"sync failed"' }));
+  const alerts = await new VaultReader(dir).getAlerts({ recentDays: 14, nowMs });
+  const err = alerts.find(a => a.filename === '2026-12-15-sync-job-error.md');
+  assert.ok(err, 'error row present');
+  // Different slug, same job: order between the date-only error and the same-day OK is unprovable.
+  assert.equal(err.isResolved, false, 'unprovable order leaves the alert open');
+
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-peter-sameday2-'));
+  writeHb(dir2, 'Lex/2026-12-15-sync-job.md', hb({ job: 'sync-job', status: 'error', errors: '"sync failed"' }));
+  writeHb(dir2, 'Lex/2026-12-15-09-00-sync-job.md', hb({
+    job: 'sync-job', status: 'success', errors: 'none',
+    extra: 'delivery_status: ok\ntimestamp: 2026-12-15T09:00:00-05:00',
+  }));
+  const a2 = await new VaultReader(dir2).getAlerts({ recentDays: 14, nowMs });
+  const e2 = a2.find(a => a.filename === '2026-12-15-sync-job.md');
+  assert.ok(e2);
+  assert.equal(e2.isResolved, false, 'date-only error is not cleared by a same-day OK');
+
+  // Next-day OK is provably later and does supersede.
+  const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-peter-nextday-'));
+  writeHb(dir3, 'Lex/2026-12-15-sync-job.md', hb({ job: 'sync-job', status: 'error', errors: '"sync failed"' }));
+  writeHb(dir3, 'Lex/2026-12-16-09-00-sync-job.md', hb({
+    job: 'sync-job', status: 'success', errors: 'none',
+    extra: 'delivery_status: ok\ntimestamp: 2026-12-16T09:00:00-05:00',
+  }));
+  const a3 = await new VaultReader(dir3).getAlerts({ recentDays: 14, nowMs });
+  const e3 = a3.find(a => a.filename === '2026-12-15-sync-job.md');
+  assert.equal(e3.isResolved, true);
+  assert.equal(e3.resolutionStatus, 'superseded');
+});
+
+test('peter: age uses frontmatter time, and date-only names are New York midnight', async () => {
+  // Lex 12/14 20:00 ET alert at 12/17 06:00 ET is about 58h, not 83h.
+  const nowMs = Date.parse('2026-12-17T06:00:00-05:00');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-peter-age-'));
+  writeHb(dir, 'Lex/2026-12-14-2000-prompts-table-not-live.md', hb({
+    job: 'prompts-table-not-live', status: 'partial', errors: '"merge != deploy"',
+    extra: 'timestamp: 2026-12-14T20:00:00-05:00',
+  }));
+  const alerts = await new VaultReader(dir).getAlerts({ recentDays: 14, nowMs });
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].ageHours, 58);
+  assert.equal(alerts[0].needsOwnerCheck, false, '58h is under the 72h tag');
+
+  // Date-only filename, no frontmatter time: NY midnight, not UTC midnight.
+  assert.equal(new Date(parseHeartbeatTime('2026-12-14').ms).toISOString(), '2026-12-14T05:00:00.000Z');
+  assert.equal(new Date(parseHeartbeatTime('2026-07-01').ms).toISOString(), '2026-07-01T04:00:00.000Z');
+  // Zone-less datetime is New York wall time.
+  assert.equal(parseHeartbeatTime('2026-12-14T20:00').ms, Date.parse('2026-12-14T20:00:00-05:00'));
+  const t = heartbeatTime({}, '2026-12-14');
+  assert.equal(t.precision, 'day');
+  assert.equal(Math.floor((nowMs - t.ms) / 3600000), 78);
+  // Frontmatter created is used when timestamp is absent.
+  assert.equal(heartbeatTime({ created: '2026-12-16T07:10:00-05:00' }, '2026-12-16').ms,
+    Date.parse('2026-12-16T07:10:00-05:00'));
+  assert.equal(provablyLater(parseHeartbeatTime('2026-12-15T09:00:00-05:00'), parseHeartbeatTime('2026-12-15')), false);
+  assert.equal(provablyLater(parseHeartbeatTime('2026-12-16'), parseHeartbeatTime('2026-12-15T23:00:00-05:00')), true);
+});
