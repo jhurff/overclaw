@@ -2333,11 +2333,18 @@ app.get('/api/swarm/cadence', async (req, res) => {
     const data = await computeCadence();
     if (!data) return res.status(503).json({ error: 'Brain not available' });
     const want = String(req.query.agent || '').trim().toLowerCase().slice(0, 80);
-    if (!want) return res.json(data);
-    const agents = data.agents.filter(a => a.name.toLowerCase() === want);
-    const flags = data.flags.filter(f => f.agent.toLowerCase() === want);
-    const paused = (data.paused || []).filter(p => p.agent.toLowerCase() === want);
-    res.json(Object.assign({}, data, { agents, flags, paused, filteredTo: want }));
+    const detail = String(req.query.detail || '') === '1';
+    let out = data;
+    if (want) {
+      const agents = data.agents.filter(a => a.name.toLowerCase() === want);
+      const flags = data.flags.filter(f => f.agent.toLowerCase() === want);
+      const paused = (data.paused || []).filter(p => p.agent.toLowerCase() === want);
+      out = Object.assign({}, data, { agents, flags, paused, filteredTo: want });
+    }
+    // Default diet: slim rows, no evidence. Agent pages and ?detail=1 get the full build.
+    if (!detail) out = cadenceLib.slimCadencePayload(out);
+    else out = Object.assign({}, out, { detail: true });
+    res.json(out);
   } catch (err) {
     console.error('[swarm/cadence] error:', err.message);
     res.status(500).json({ error: 'Cadence could not be computed' });

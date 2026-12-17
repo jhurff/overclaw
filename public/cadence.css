@@ -44,6 +44,7 @@
 }
 .cd-pill.cd-late { color: var(--oc-danger-text); }
 .cd-pill.cd-on-time, .cd-pill.cd-active { color: var(--oc-success-text); }
+.cd-pill.cd-one-off, .cd-pill.cd-learning, .cd-pill.cd-on-demand { color: var(--oc-text-muted); }
 .cd-learn { margin: 0.4rem 0; font-size: 0.8rem; }
 
 @media (max-width: 640px) {

@@ -158,6 +158,50 @@ test('fewer than 3 runs, or runs on fewer than 3 days, are learning and never fl
   assert.equal(out.summary.flagged, 0);
 });
 
+test('a single run in 14 days is one_off and never flagged', () => {
+  const now = et(2026, 12, 7, 10, 0);
+  const hb = runs('alpha', 'session-log-backfill', [et(2026, 12, 5, 9)]);
+  const out = run({ registry: [reg('alpha', 'Active')], registryText: REG_TEXT, heartbeats: hb, now });
+  const j = jobOf(out, 'alpha', 'session-log-backfill');
+  assert.equal(j.state, 'one_off');
+  assert.match(j.reason, /one-off/i);
+  assert.equal(out.summary.jobs.one_off, 1);
+  assert.equal(out.summary.flagged, 0);
+});
+
+test('3 runs on 3 distinct days graduates out of learning', () => {
+  const now = et(2026, 12, 7, 10, 0);
+  const times = [et(2026, 12, 1, 9), et(2026, 12, 3, 9), et(2026, 12, 5, 9)];
+  const hb = runs('alpha', 'new-routine', times);
+  const out = run({ registry: [reg('alpha', 'Active')], registryText: REG_TEXT, heartbeats: hb, now });
+  const j = jobOf(out, 'alpha', 'new-routine');
+  assert.notEqual(j.state, 'learning');
+  assert.notEqual(j.state, 'one_off');
+  assert.ok(['on_time', 'late', 'irregular'].includes(j.state), 'state=' + j.state);
+});
+
+test('slimCadencePayload drops evidence and keeps the thin job row', () => {
+  const last = et(2026, 12, 4, 6, 0);
+  const times = every(et(2026, 11, 28, 6, 0), DAY, 7);
+  const full = run({
+    registry: [reg('alpha', 'Active')], registryText: REG_TEXT,
+    heartbeats: runs('alpha', 'nightly-sync', times),
+    now: last + 2 * DAY + 30 * 60e3 + 60e3,
+  });
+  const jFull = jobOf(full, 'alpha', 'nightly-sync');
+  assert.equal(jFull.state, 'late');
+  assert.ok(jFull.evidence && jFull.evidence.lastRuns);
+  const slim = cadence.slimCadencePayload(full);
+  assert.equal(slim.detail, false);
+  const j = jobOf(slim, 'alpha', 'nightly-sync');
+  assert.deepEqual(Object.keys(j).sort(), ['expectedCadence', 'job', 'lastRun', 'lateByMs', 'nextDue', 'reason', 'state']);
+  assert.equal(j.state, 'late');
+  assert.equal(j.lastRun.et, jFull.lastRun.et);
+  assert.equal(j.evidence, undefined);
+  assert.ok(!('ms' in (j.lastRun || {})));
+  assert.ok(Buffer.byteLength(JSON.stringify(slim)) < Buffer.byteLength(JSON.stringify(full)));
+});
+
 test('runs older than 14 days are ignored', () => {
   const hb = runs('alpha', 'old-job', every(et(2026, 11, 1, 6), DAY, 5));
   const out = run({ registry: [reg('alpha', 'Active')], registryText: REG_TEXT, heartbeats: hb, now: NOW });
@@ -664,18 +708,21 @@ test('GET /api/swarm/cadence is login gated, read-only and reports the seeded jo
     const d = await r.json();
     assert.equal(d.timezone, 'America/New_York');
     assert.equal(d.rules.windowDays, 14);
+    assert.equal(d.detail, false);
     const by = n => d.agents.find(a => a.name === n);
     const job = (a, j) => by(a).jobs.find(x => x.job === j);
     assert.equal(job('alpha', 'nightly sync').state, 'late');
     assert.equal(job('alpha', 'steady check').state, 'on_time');
     assert.equal(job('alpha', 'brand new job').state, 'learning');
     assert.equal(job('alpha', 'quiet report').state, 'paused');
-    assert.equal(job('alpha', 'quiet report').pauseSource, 'routine-pauses');
     assert.equal(job('alpha', 'poller watch').state, 'paused');
-    assert.equal(job('alpha', 'poller watch').pauseSource, 'standing');
     assert.equal(job('alpha', 'daily 3 ways').state, 'superseded');
     assert.equal(job('alpha', '3 ways').state, 'on_time');
     assert.equal(job('alpha', 'ghost routine'), undefined);
+    // Default diet: slim job rows, no evidence / pauseSource.
+    assert.deepEqual(Object.keys(job('alpha', 'nightly sync')).sort(), ['expectedCadence', 'job', 'lastRun', 'lateByMs', 'nextDue', 'reason', 'state']);
+    assert.equal(job('alpha', 'nightly sync').evidence, undefined);
+    assert.equal(job('alpha', 'quiet report').pauseSource, undefined);
     assert.equal(by('bravo').state, 'on_demand');
     assert.equal(by('charlie').state, 'retired');
     assert.deepEqual(by('charlie').jobs, []);
@@ -686,9 +733,18 @@ test('GET /api/swarm/cadence is login gated, read-only and reports the seeded jo
     assert.equal(d.paused.length, 2);
     assert.deepEqual(d.paused.map(p => p.job).sort(), ['poller watch', 'quiet report']);
     assert.equal(d.flags[0].job, 'nightly sync');
+    assert.ok(Buffer.byteLength(JSON.stringify(d)) < 40000, 'slim default under 40 KB');
     const one = await (await fetch(srv.base + '/api/swarm/cadence?agent=ALPHA', srv.H)).json();
     assert.deepEqual(one.agents.map(a => a.name), ['alpha']);
     assert.equal(one.filteredTo, 'alpha');
+    assert.equal(one.detail, false);
+    const full = await (await fetch(srv.base + '/api/swarm/cadence?agent=ALPHA&detail=1', srv.H)).json();
+    assert.equal(full.detail, true);
+    const quiet = full.agents[0].jobs.find(x => x.job === 'quiet report');
+    const late = full.agents[0].jobs.find(x => x.job === 'nightly sync');
+    assert.equal(quiet.pauseSource, 'routine-pauses');
+    assert.equal(full.agents[0].jobs.find(x => x.job === 'poller watch').pauseSource, 'standing');
+    assert.ok(late.evidence && late.evidence.lastRuns && late.evidence.lastRuns.length);
     const raw = JSON.stringify(d);
     assert.ok(!/token|secret|password|bearer/i.test(raw));
   } finally { srv.stop(); }

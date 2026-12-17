@@ -8,6 +8,7 @@
     late: { label: 'Late', glyph: '\u25B2' },
     on_time: { label: 'On time', glyph: '\u2713' },
     learning: { label: 'Learning', glyph: '\u2026' },
+    one_off: { label: 'One-off', glyph: '\u25CB' },
     on_demand: { label: 'On demand', glyph: '\u25CB' },
     irregular: { label: 'Uneven', glyph: '~' },
     superseded: { label: 'Replaced', glyph: '\u21AA' },
@@ -71,7 +72,7 @@
       var n = el('td', null, j.nextDue ? j.nextDue.et : '\u2014'); n.setAttribute('data-label', 'Next due (ET)'); tr.appendChild(n);
       body.appendChild(tr);
       var why = j.reason;
-      if (why && (j.state === 'late' || j.state === 'irregular' || j.state === 'superseded' || j.state === 'paused' || j.state === 'resumed' || j.state === 'learning')) {
+      if (why && (j.state === 'late' || j.state === 'irregular' || j.state === 'superseded' || j.state === 'paused' || j.state === 'resumed' || j.state === 'learning' || j.state === 'one_off')) {
         var er = el('tr', 'cd-why');
         var ec = el('td', null, null);
         ec.colSpan = 5;
@@ -93,7 +94,7 @@
   }
 
   function visibleCounts(d) {
-    var counts = { late: 0, on_time: 0, learning: 0, paused: 0, resumed: 0, superseded: 0 };
+    var counts = { late: 0, on_time: 0, learning: 0, one_off: 0, paused: 0, resumed: 0, superseded: 0 };
     var onDemand = 0;
     (d.agents || []).forEach(function (a) {
       if (a.state === 'on_demand') onDemand += 1;
@@ -114,6 +115,7 @@
       c.superseded + ' superseded',
       c.on_time + ' on time',
       c.learning + ' learning',
+      c.one_off + ' one-off',
       c.onDemand + ' on-demand agents',
     ].join(' \u00B7 ');
   }
@@ -200,10 +202,11 @@
     var agents = d.agents.slice();
     var quiet = [];
     agents.forEach(function (a) {
-      var shown = a.jobs.filter(function (j) { return j.state !== 'learning' && j.state !== 'on_demand'; });
+      var shown = a.jobs.filter(function (j) { return j.state !== 'learning' && j.state !== 'one_off' && j.state !== 'on_demand'; });
       var learning = a.jobs.filter(function (j) { return j.state === 'learning'; });
+      var oneOff = a.jobs.filter(function (j) { return j.state === 'one_off'; });
       var onDemandJobs = a.jobs.filter(function (j) { return j.state === 'on_demand'; });
-      if (!single && !shown.length && !learning.length && !onDemandJobs.length) { quiet.push(a); return; }
+      if (!single && !shown.length && !learning.length && !oneOff.length && !onDemandJobs.length) { quiet.push(a); return; }
       if (!single && a.state !== 'active' && !shown.length) { quiet.push(a); return; }
       var sec = el('section', 'cd-agent');
       if (!single) {
@@ -234,9 +237,15 @@
         det.appendChild(jobTable(learning, { caption: 'Learning jobs for ' + a.name }));
         sec.appendChild(det);
       }
+      if (oneOff.length) {
+        var detOff = el('details', 'cd-learn');
+        detOff.appendChild(el('summary', null, oneOff.length + ' one-off ' + (oneOff.length === 1 ? 'job' : 'jobs') + ' (1 run in 14 days, never flagged)'));
+        detOff.appendChild(jobTable(oneOff, { caption: 'One-off jobs for ' + a.name }));
+        sec.appendChild(detOff);
+      }
       if (onDemandJobs.length) {
         var det2 = el('details', 'cd-learn');
-        det2.appendChild(el('summary', null, onDemandJobs.length + ' one-off or on-demand ' + (onDemandJobs.length === 1 ? 'job' : 'jobs') + ' (never flagged)'));
+        det2.appendChild(el('summary', null, onDemandJobs.length + ' on-demand ' + (onDemandJobs.length === 1 ? 'job' : 'jobs') + ' (never flagged)'));
         det2.appendChild(jobTable(onDemandJobs, { caption: 'On-demand jobs for ' + a.name }));
         sec.appendChild(det2);
       }
@@ -258,7 +267,10 @@
   function mount(root, opts) {
     opts = opts || {};
     if (!root) return;
-    var url = '/api/swarm/cadence' + (opts.agent ? '?agent=' + encodeURIComponent(opts.agent) : '');
+    // Swarm overview uses the slim default. Agent pages ask for detail=1 so late-job evidence stays available.
+    var url = '/api/swarm/cadence' + (opts.agent
+      ? '?agent=' + encodeURIComponent(opts.agent) + '&detail=1'
+      : '');
     function load() {
       fetch(url, { credentials: 'same-origin' }).then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
