@@ -458,14 +458,16 @@
     </main>
   </div>
 
+  <script src="/et-format.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
   <script>
 
 
     /* ── Helpers ── */
+    /* Alert dates: shared ET formatter (public/et-format.js), same as the API's dateET. */
     function fmtDate(str) {
+      if (window.OverclawET) return window.OverclawET.formatAlertET(str);
       if (!str) return 'never';
-      try { return new Date(str).toLocaleString([], { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' }); }
-      catch { return str; }
+      return String(str);
     }
 
     function statusBadge(raw) {
@@ -605,7 +607,7 @@
               ? (a.resolvedBy || 'newer OK heartbeat')
               : (a.resolvedBy || 'Marked resolved');
             resolvedMeta = '<span class="al-resolved-info">✓ resolved by ' + esc(who)
-              + (a.resolvedAt ? ' · ' + fmtDate(a.resolvedAt) : '')
+              + (a.resolvedAt ? ' · ' + esc(a.resolvedAtET || fmtDate(a.resolvedAt)) : '')
               + (isSuperseded ? '' : '')
               + '</span>'
               + (a.resolutionNote
@@ -623,7 +625,7 @@
             <span class="al-src-badge ${srcCls}">${srcLbl}</span>
             <span class="${typeCls}">${esc(label)}</span>
             ${ageLabel ? `<span class="al-age" title="${esc(a.date || '')}">${esc(ageLabel)}</span>` : ''}
-            <span class="${dateCls}">${fmtDate(a.date)}</span>
+            <span class="${dateCls}">${esc(a.dateET || fmtDate(a.date))}</span>
             ${ownerCheck}
             ${actions}
             ${detail}${resolvedMeta}
