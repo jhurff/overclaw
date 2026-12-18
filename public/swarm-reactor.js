@@ -425,18 +425,32 @@
 
   function bindScrub() {
     var track = hud.scrubTrack;
+    var seekAt = 0;
+    function scrubTo(t, force) {
+      if (!window.OCTimeline) return;
+      var now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+      var jump = Math.abs(t - (scrub.t || 0));
+      // Throttle tiny moves; always seek on a meaningful playhead jump so fast drags still stream.
+      if (!force && now - seekAt < 32 && jump < Math.max(500, (scrub.b - scrub.a) * 0.01)) return;
+      seekAt = now;
+      window.OCTimeline.seek(t, { pause: true, scrub: true });
+      scrub.t = t;
+      scrub.playing = false;
+      syncScrubPlayBtn();
+    }
     function begin(ev) {
       if (!scrub.on || !window.OCTimeline) return;
       if (ev.button != null && ev.button !== 0) return;
       ev.preventDefault();
       ev.stopPropagation();
-      // Grabbing the playhead always pauses; release seeks and stays paused until Play.
+      // Grabbing the playhead always pauses; drag streams events; release stays paused until Play.
       window.OCTimeline.pause();
       scrub.playing = false;
       syncScrubPlayBtn();
       scrub.drag = { id: ev.pointerId };
       scrub.preview = scrubTimeAt(ev.clientX);
       setScrubThumb(scrub.preview);
+      scrubTo(scrub.preview, true);
       try { track.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
       hud.scrub.classList.add('is-dragging');
     }
@@ -444,6 +458,7 @@
       if (!scrub.drag || scrub.drag.id !== ev.pointerId) return;
       scrub.preview = scrubTimeAt(ev.clientX);
       setScrubThumb(scrub.preview);
+      scrubTo(scrub.preview, false);
     }
     function end(ev) {
       if (!scrub.drag || scrub.drag.id !== ev.pointerId) return;
@@ -452,7 +467,7 @@
       scrub.preview = null;
       hud.scrub.classList.remove('is-dragging');
       try { track.releasePointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
-      if (window.OCTimeline) window.OCTimeline.seek(t, { pause: true });
+      scrubTo(t, true);
       scrub.playing = false;
       scrub.t = t;
       syncScrubPlayBtn();
@@ -563,6 +578,14 @@
     WX = Math.cos(a) * RN; WY = n.y; WZ = Math.sin(a) * RN;
   }
 
+  /** Drop concept bags/nodes so a replay window rebuilds activity from history. */
+  function resetConceptBags() {
+    conceptBags = Object.create(null);
+    conceptSeen = Object.create(null);
+    conceptNodes.length = 0;
+    for (var k in conceptNodeMap) delete conceptNodeMap[k];
+  }
+
   /** Returns true when this event was newly recorded into a concept bag. */
   function trackConcept(ev) {
     var c = conceptOf(ev);
@@ -570,7 +593,16 @@
     ev.conceptLabel = c.label;
     var eid = ev.id;
     // Feed polls re-emit on a schedule; never re-count or reshuffle on a seen id.
-    if (eid && conceptSeen[eid]) return false;
+    // Replay may re-fire the same id after a seek — still refresh lastTs so working
+    // tracks the playhead.
+    if (eid && conceptSeen[eid]) {
+      var seen = conceptBags[c.id];
+      if (seen) {
+        seen.lastTs = Math.max(seen.lastTs, Number(ev.ts) || 0);
+        seen.label = c.label;
+      }
+      return false;
+    }
     if (eid) conceptSeen[eid] = true;
     var bag = conceptBags[c.id];
     if (!bag) {
@@ -615,7 +647,8 @@
       }
     }
     var ACTIVE_MS = 15 * 60 * 1000;
-    var now = Date.now();
+    // During replay, activity is relative to the scrub playhead — not wall clock.
+    var now = rp.on ? (scrub.t || Date.now()) : Date.now();
     for (var j = 0; j < want.length; j++) {
       var id = want[j];
       var b = conceptBags[id];
@@ -624,7 +657,7 @@
       if (!existed) membershipChanged = true;
       n.fresh = false;
       n.transient = false;
-      n.working = (now - b.lastTs) < ACTIVE_MS;
+      n.working = b.lastTs > 0 && b.lastTs <= now + 1000 && (now - b.lastTs) < ACTIVE_MS;
       n.count = b.count;
       if (b.label) n.name = b.label;
     }
@@ -1729,19 +1762,68 @@
     tray.dirty = true;
   }
 
+  /**
+   * Instantly pulse ring nodes for a scrub burst so drag speed matches reactor activity.
+   * opts.seed: rebuild bags from a lookback window; only flash the tip (last ~12).
+   */
+  function intakeScrubBurst(list, opts) {
+    opts = opts || {};
+    var MAX = opts.seed ? 400 : 48;
+    var slice = list.length > MAX ? list.slice(list.length - MAX) : list;
+    var flashFrom = opts.seed ? Math.max(0, slice.length - 12) : 0;
+    var grew = false;
+    for (var i = 0; i < slice.length; i++) {
+      var ev = slice[i];
+      ev.__replay = true;
+      if (trackConcept(ev)) grew = true;
+      var pulse = i >= flashFrom;
+      if (isSystemEvent(ev) && mode !== 'concepts') {
+        if (pulse) {
+          processedLocal++;
+          rp.count++;
+          trayAdd(ev, 'processed');
+        }
+        continue;
+      }
+      var n = ringNodeFor(ev);
+      if (n.fresh) { n.fresh = false; layoutNodes(false); n.angle = n.target; }
+      if (pulse) {
+        n.flash = 1;
+        n.working = true;
+        processedLocal++;
+        rp.count++;
+        flare = Math.min(1.6, flare + (ev.type === 'alert' ? 0.7 : isRead(ev.type) ? 0.15 : 0.35));
+        trayAdd(ev, 'processed');
+        setTicker('SCRUB', ev);
+      }
+    }
+    if (mode === 'concepts' && (grew || Object.keys(conceptBags).length)) {
+      if (syncConceptRing()) layoutNodes(false);
+      bindRing();
+    }
+    opsDisp = opsShownTarget = Math.max(opsShownTarget, opsTarget - queue.length);
+    trayRender();
+    if (!running) drawFrame(clock);
+  }
+
   function onReplay(e) {
     var d = e.detail || {};
     if (d.action === 'start') {
       rp.on = true; rp.count = 0; rp.label = d.label || ''; rp.epm = 0;
       clearReplayFlight();
+      // Rebuild concept activity from the replay stream (not live wall-clock bags).
+      resetConceptBags();
+      if (mode === 'concepts') { bindRing(); layoutNodes(true); }
       root.classList.add('rx-replaying');
       hud.countLabel.textContent = 'OPS REPLAYED';
       showScrub(true);
       updateScrubFromReplay(d);
     } else if (d.action === 'seek') {
-      // Rewind / skip / scrub release: drop in-flight packages so the jump is coherent.
+      // Rewind / skip / hard scrub: drop in-flight packages so the jump is coherent.
       if (!rp.on) return;
       clearReplayFlight();
+      resetConceptBags();
+      if (mode === 'concepts') { bindRing(); layoutNodes(true); }
       rp.count = 0;
       rp.label = d.label || rp.label;
       rp.epm = 0;
@@ -1752,15 +1834,33 @@
       rp.label = d.label || rp.label;
       if (typeof d.epm === 'number') rp.epm = d.epm;
       updateScrubFromReplay(d);
+      if (mode === 'concepts' && Object.keys(conceptBags).length) syncConceptRing();
       retarget();
     } else if (d.action === 'events' && rp.on) {
-      (d.events || []).forEach(function (ev) { ev.__replay = true; queue.push(ev); });
-      var L = lim();
-      while (queue.length > L.queue) queue.shift();
-      if (reduced) { while (queue.length) intakeNow(queue.shift()); drawFrame(clock); trayRender(); }
+      var list = d.events || [];
+      if (d.scrub) {
+        // Live scrub / hard-seek seed: process immediately so the swarm tracks the thumb.
+        if (typeof d.t === 'number') scrub.t = d.t;
+        intakeScrubBurst(list, { seed: !!d.seed });
+      } else {
+        var grewPlay = false;
+        list.forEach(function (ev) {
+          ev.__replay = true;
+          if (trackConcept(ev)) grewPlay = true;
+          queue.push(ev);
+        });
+        if (mode === 'concepts' && grewPlay) {
+          if (syncConceptRing()) layoutNodes(false);
+          bindRing();
+        }
+        var L = lim();
+        while (queue.length > L.queue) queue.shift();
+        if (reduced) { while (queue.length) intakeNow(queue.shift()); drawFrame(clock); trayRender(); }
+      }
     } else if (d.action === 'stop') {
       rp.on = false;
       clearReplayFlight();
+      resetConceptBags();
       root.classList.remove('rx-replaying');
       hud.countLabel.textContent = 'OPS PROCESSED TODAY';
       showScrub(false);
