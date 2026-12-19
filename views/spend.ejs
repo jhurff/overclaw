@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <%- include('partials/document-head') %>
+  <link rel="stylesheet" href="/spend.css">
+</head>
+<body>
+  <%- include('partials/app-header') %>
+  <div class="oc-main-content">
+    <%- include('partials/sidebar', { currentPath: '/spend' }) %>
+    <main class="oc-dashboard-area spend-page">
+      <header class="spend-head">
+        <h1>AI and cloud spend</h1>
+        <p id="spend-asof" class="spend-muted">Loading snapshot…</p>
+        <p id="spend-stale" class="spend-banner" hidden>Snapshot is stale.</p>
+      </header>
+      <div id="spend-kpis" class="spend-kpis"></div>
+      <section>
+        <h2>Alerts</h2>
+        <ul id="spend-alerts" class="spend-list"></ul>
+      </section>
+      <section>
+        <h2>Budget vs actuals</h2>
+        <div class="spend-filters" id="spend-filters" role="group" aria-label="Entity filter">
+          <button type="button" data-entity="all" class="active">All</button>
+          <button type="button" data-entity="jimmy_grok_bot">Grok Bot</button>
+          <button type="button" data-entity="here2fish">Here2Fish</button>
+          <button type="button" data-entity="brightmove">BrightMove</button>
+          <button type="button" data-entity="get_practical_tech">Get Practical Tech</button>
+        </div>
+        <div id="spend-table" class="spend-cards"></div>
+      </section>
+      <section>
+        <h2>Grok Bot usage</h2>
+        <div id="spend-grok" class="spend-card"></div>
+      </section>
+      <section>
+        <h2>Where the AI operation costs money</h2>
+        <div id="spend-entities" class="spend-bars"></div>
+        <ol id="spend-drivers" class="spend-list"></ol>
+      </section>
+      <section>
+        <h2>Trend</h2>
+        <div class="spend-filters" id="spend-window" role="group" aria-label="History window">
+          <button type="button" data-days="7">7 days</button>
+          <button type="button" data-days="30" class="active">30 days</button>
+          <button type="button" data-days="90">90 days</button>
+        </div>
+        <svg id="spend-chart" viewBox="0 0 640 220" role="img" aria-label="Month to date spend trend"></svg>
+      </section>
+      <section>
+        <h2>Missing or stale streams</h2>
+        <ul id="spend-missing" class="spend-list"></ul>
+      </section>
+    </main>
+  </div>
+  <script src="/et-format.js"></script>
+  <script src="/spend.js"></script>
+  <%- include('partials/chrome-end') %>
+</body>
+</html>

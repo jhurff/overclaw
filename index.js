@@ -29,6 +29,7 @@ const registerLineageRoutes = require('./lib/lineageRoutes');
 const { SecurityStore, loadCatalog } = require('./lib/security');
 const registerSecurityRoutes = require('./lib/securityRoutes');
 const releases = require('./lib/releases');
+const spend = require('./lib/spend');
 const archive = require('./lib/archive');
 const agentWebhooks = new AgentWebhooks();
 
@@ -2923,6 +2924,7 @@ try {
   console.warn('Release tracker disabled: ' + err.message);
 }
 releases.registerReleasesRoutes(app, { tracker: releaseTracker });
+spend.registerSpendRoutes(app, { brainStore });
 
 // Brain Archive: per-agent archive storage under /api/brain/archive (Brain auth).
 // Off unless config/archive.json (or OVERCLAW_ARCHIVE_CONFIG) exists. See docs/archive.md.

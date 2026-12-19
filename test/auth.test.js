@@ -14,7 +14,7 @@ const ROOT = path.join(__dirname, '..');
 function req(method, p) { return { method, path: p }; }
 
 test('classify: pages and dashboard APIs are gated, agent routes keep their own auth', () => {
-  for (const p of ['/swarm', '/activity', '/api/feed', '/api/swarm/summary', '/api/swarm/taskboard', '/api/swarm/heartbeats', '/api/overclaw-config', '/task-board', '/config', '/api/vault/task-board', '/version', '/settings/themes'])
+  for (const p of ['/swarm', '/activity', '/api/feed', '/api/swarm/summary', '/api/swarm/taskboard', '/api/swarm/heartbeats', '/api/overclaw-config', '/task-board', '/config', '/api/vault/task-board', '/version', '/settings/themes', '/spend', '/api/spend'])
     assert.equal(classify(req('GET', p)), 'gated', p);
   for (const p of ['/login', '/status', '/healthz', '/api/version', '/auth/login', '/logout'])
     assert.equal(classify(req('GET', p)), 'public', p);

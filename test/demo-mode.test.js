@@ -19,6 +19,7 @@ test('allowlist: only GET/HEAD on known pages and read APIs', () => {
     ['GET', '/api/network/detect'], ['GET', '/api/security/summary'],
     ['GET', '/api/security/swarm-posture'], ['GET', '/debug-agents-data'],
     ['GET', '/api/overclaw-versions'], ['GET', '/status'], ['GET', '/logs'], ['GET', '/debug'],
+    ['GET', '/spend'], ['GET', '/api/spend'],
   ]) assert.equal(isAllowed(m, p), false, m + ' ' + p);
 });
 
