@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const VaultReader = require('../lib/VaultReader');
-const { applyTaskTypes } = require('../lib/taskClassification');
+const { applyTaskTypes, taskDocRel } = require('../lib/taskClassification');
 const { flagStuckTask } = require('../lib/taskFlags');
 
 const {
@@ -244,6 +244,77 @@ test('boardSection done is excluded from standing.active', async () => {
   assert.ok(doneStanding, 'explicit standing done row is classified without entering standing.active');
   assert.equal(doneStanding.boardSection, 'done');
   assert.notEqual(doneStanding.standingStatus, 'active');
+});
+
+test('backslash-space-pipe wikilink TASK-20261218-008 resolves link and docPath', async () => {
+  const raw = '[[03 - Agents/Coordination/Tasks/TASK-20261218-008\\ | TASK-20261218-008]]';
+  assert.equal(extractLink(raw), '03 - Agents/Coordination/Tasks/TASK-20261218-008');
+  assert.doesNotMatch(extractLink(raw), /\\$/);
+  assert.equal(unwikilink(raw), 'TASK-20261218-008');
+
+  const vault = tmpDir();
+  writeVault(vault, BOARD, [
+    '# Task Board',
+    '',
+    '## 📥 Inbox',
+    '',
+    '| Task ID | Title | Agent | Priority | Deadline | Created |',
+    '|---|---|---|---|---|---|',
+    '| [[03 - Agents/Coordination/Tasks/TASK-20261218-008\\ | TASK-20261218-008]] | Live escaped space pipe | lex | High | 2026-12-22 | luther |',
+    '',
+  ].join('\n'));
+  writeVault(
+    vault,
+    '03 - Agents/Coordination/Tasks/TASK-20261218-008.md',
+    taskDoc('TASK-20261218-008', 'title: "Live escaped space pipe"\ntype: project', 'body')
+  );
+
+  const reader = new VaultReader(vault);
+  const board = await reader.getTaskBoard();
+  const task = board.inbox.find(t => t.taskId === 'TASK-20261218-008');
+  assert.ok(task, 'TASK-20261218-008 is parsed');
+  assert.equal(task.title, 'Live escaped space pipe');
+  assert.equal(task.agent, 'lex');
+  assert.equal(task.priority, 'High');
+  assert.equal(task.link, '03 - Agents/Coordination/Tasks/TASK-20261218-008');
+  assert.doesNotMatch(String(task.link), /\\/);
+  assert.equal(task.docPath, '03 - Agents/Coordination/Tasks/TASK-20261218-008.md');
+  assert.doesNotMatch(String(task.docPath), /\/\.md$/);
+});
+
+test('taskDocRel strips markdown link anchors before appending .md', () => {
+  assert.equal(
+    taskDocRel({ taskId: 'TASK-20261219-030', link: 'Tasks/TASK-20261219-030.md#notes' }),
+    '03 - Agents/Coordination/Tasks/TASK-20261219-030.md'
+  );
+  assert.equal(
+    taskDocRel({
+      taskId: 'TASK-20261219-031',
+      link: '03 - Agents/Coordination/Tasks/TASK-20261219-031.md#Summary',
+    }),
+    '03 - Agents/Coordination/Tasks/TASK-20261219-031.md'
+  );
+  assert.equal(
+    taskDocRel({ taskId: 'TASK-20261219-032', link: 'Tasks/TASK-20261219-032#heading' }),
+    '03 - Agents/Coordination/Tasks/TASK-20261219-032.md'
+  );
+});
+
+test('splitMarkdownTableRow handles unclosed and nested wikilinks without crashing', () => {
+  const unclosed = '| [[03 - Agents/Coordination/Tasks/TASK-UNCLOSED | leftover | title | agent |';
+  let unclosedCells;
+  assert.doesNotThrow(() => { unclosedCells = splitMarkdownTableRow(unclosed); });
+  assert.deepEqual(unclosedCells, splitMarkdownTableRow(unclosed));
+  assert.ok(Array.isArray(unclosedCells) && unclosedCells.length >= 1);
+  assert.match(unclosedCells[0], /^\[\[03 - Agents\/Coordination\/Tasks\/TASK-UNCLOSED/);
+
+  const nested = '| [[outer [[inner|alias]] | label]] | Nested title | lex | High |';
+  let nestedCells;
+  assert.doesNotThrow(() => { nestedCells = splitMarkdownTableRow(nested); });
+  assert.deepEqual(nestedCells, splitMarkdownTableRow(nested));
+  assert.equal(nestedCells[0], '[[outer [[inner|alias]] | label]]');
+  assert.equal(nestedCells[1], 'Nested title');
+  assert.equal(nestedCells[2], 'lex');
 });
 
 test('applyTaskTypes never leaves boardSection done in standing.active', () => {
