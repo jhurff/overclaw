@@ -17,6 +17,67 @@
     return iso || '';
   }
 
+  var ENTITY_NAMES = { jimmy_grok_bot: 'Grok Bot', here2fish: 'Here2Fish', brightmove: 'BrightMove', get_practical_tech: 'Get Practical Tech' };
+  function entityName(id) {
+    if (ENTITY_NAMES[id]) return ENTITY_NAMES[id];
+    return String(id == null ? '' : id).replace(/_/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+  }
+  function isPrivateEntity(id) {
+    if (id === 'get_practical_tech') return true;
+    return (state && state.streams || []).some(function (s) { return s.entity === id && s.visibility === 'jimmy_only'; });
+  }
+
+  // Trend chart colors: theme CSS variables --spend-series-1..6, resolved at draw time.
+  var SERIES_FALLBACK_BRIGHT = ['#6cb6ff', '#7ee787', '#ffa657', '#d2a8ff', '#79c0ff', '#f2cc60'];
+  var SERIES_FALLBACK_DARK = ['#1d4ed8', '#15803d', '#c2410c', '#7e22ce', '#0f766e', '#a16207'];
+  var DASHES = ['', '6 3', '2 3', '8 3 2 3', '10 4', '1 3'];
+  var lastHistory = [];
+
+  function parseColor(v) {
+    v = String(v || '').trim();
+    var m = /^#([0-9a-f]{3})$/i.exec(v);
+    if (m) return [0, 1, 2].map(function (i) { return parseInt(m[1][i] + m[1][i], 16); });
+    m = /^#([0-9a-f]{6})$/i.exec(v);
+    if (m) return [0, 2, 4].map(function (i) { return parseInt(m[1].slice(i, i + 2), 16); });
+    m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)$/i.exec(v);
+    if (m && (m[4] == null || Number(m[4]) >= 0.99)) return [Number(m[1]), Number(m[2]), Number(m[3])];
+    return null;
+  }
+  function luminance(rgb) {
+    var v = rgb.map(function (c) { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  }
+  function contrast(a, b) {
+    var x = luminance(a), y = luminance(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  }
+  function chartBackground(svg) {
+    var el = svg;
+    while (el && el.nodeType === 1) {
+      var rgb = parseColor(getComputedStyle(el).backgroundColor);
+      if (rgb) return rgb;
+      el = el.parentElement;
+    }
+    return parseColor(getComputedStyle(document.body).backgroundColor) || [0, 0, 0];
+  }
+  function seriesColors(svg) {
+    var cs = getComputedStyle(document.documentElement);
+    var bg = chartBackground(svg);
+    var lightBg = luminance(bg) > 0.4;
+    return [1, 2, 3, 4, 5, 6].map(function (n, i) {
+      var v = cs.getPropertyValue('--spend-series-' + n).trim();
+      var rgb = parseColor(v);
+      if (rgb && contrast(rgb, bg) >= 3) return v;
+      // Custom or unknown theme pack: pick the fallback set that suits the background.
+      var alt = cs.getPropertyValue(lightBg ? '--spend-series-dark-' + n : '').trim();
+      var altRgb = parseColor(alt);
+      if (altRgb && contrast(altRgb, bg) >= 3) return alt;
+      var fb = lightBg ? SERIES_FALLBACK_DARK[i] : SERIES_FALLBACK_BRIGHT[i];
+      if (contrast(parseColor(fb), bg) >= 3) return fb;
+      return contrast([0, 0, 0], bg) >= contrast([255, 255, 255], bg) ? '#000000' : '#ffffff';
+    });
+  }
+
   function render() {
     if (!state) return;
     var cur = state.current;
@@ -41,7 +102,8 @@
     document.getElementById('spend-table').innerHTML = (state.streams || []).map(card).join('') || '<p class="spend-muted">No streams for this filter.</p>';
     document.getElementById('spend-grok').innerHTML = grokCard(grok);
     document.getElementById('spend-entities').innerHTML = (state.rollups.by_entity || []).map(function (row) {
-      return '<div class="spend-card"><strong>' + esc(row.entity) + '</strong><div>MTD ' + money(row.mtd_usd) + '</div><div>Forecast ' + money(row.forecast_month_end_usd) + '</div></div>';
+      var priv = isPrivateEntity(row.entity) ? ' <span class="spend-private">Jimmy only</span>' : '';
+      return '<div class="spend-card"><strong>' + esc(entityName(row.entity)) + '</strong>' + priv + '<div>MTD ' + money(row.mtd_usd) + '</div><div>Forecast ' + money(row.forecast_month_end_usd) + '</div></div>';
     }).join('');
     document.getElementById('spend-drivers').innerHTML = (state.drivers || []).map(function (d) {
       return '<li>' + esc(d.name) + ' · ' + money(d.amount_usd) + '</li>';
@@ -81,21 +143,31 @@
       '<div>Additional credits ' + money(u.additional_credits_usd) + ' · overage ' + money(u.overage_usd) + '</div>';
   }
   function drawChart(history) {
+    lastHistory = history || [];
     var svg = document.getElementById('spend-chart');
+    var legend = document.getElementById('spend-legend');
     var labels = { gcp: 'GCP', siggy_api: 'Siggy', brightmove_aws: 'AWS', brightmove_snowflake: 'Snowflake', h2f_github_actions: 'Actions', neon_gpt: 'Neon' };
     var ids = Object.keys(labels).filter(function (id) {
-      return history.some(function (p) { return p.streams[id] && typeof p.streams[id].mtd_usd === 'number'; });
+      return lastHistory.some(function (p) { return p.streams[id] && typeof p.streams[id].mtd_usd === 'number'; });
     });
-    if (!ids.length || history.length < 2) {
+    if (legend) legend.innerHTML = '';
+    if (!ids.length || lastHistory.length < 2) {
       svg.setAttribute('viewBox', '0 0 640 80');
       svg.innerHTML = '<text x="16" y="40" fill="currentColor">No history yet.</text>';
       return;
     }
-    var colors = ['#6cb6ff', '#7ee787', '#ffa657', '#d2a8ff', '#79c0ff', '#f2cc60'];
-    var w = 640, row = 72, pad = 28;
+    var colors = seriesColors(svg);
+    // Size the viewBox to the rendered width so SVG text renders at its CSS pixel size on mobile.
+    var boxW = Math.round(svg.getBoundingClientRect().width) || 640;
+    var narrow = boxW < 520;
+    var w = narrow ? Math.max(240, boxW) : 640;
+    var fontPx = narrow ? 13 : 11;
+    var row = narrow ? 84 : 72;
+    var pad = narrow ? 12 : 28;
+    var labelTop = fontPx + 5;
     svg.setAttribute('viewBox', '0 0 ' + w + ' ' + (ids.length * row));
     svg.innerHTML = ids.map(function (id, si) {
-      var vals = history.map(function (p) { return p.streams[id] && typeof p.streams[id].mtd_usd === 'number' ? p.streams[id].mtd_usd : null; });
+      var vals = lastHistory.map(function (p) { return p.streams[id] && typeof p.streams[id].mtd_usd === 'number' ? p.streams[id].mtd_usd : null; });
       var max = 1;
       vals.forEach(function (v) { if (v != null && v > max) max = v; });
       var top = si * row;
@@ -103,12 +175,22 @@
       vals.forEach(function (v, i) {
         if (v == null) return;
         var x = pad + (i / (vals.length - 1)) * (w - pad * 2);
-        var y = top + row - 16 - (v / max) * (row - 28);
+        var y = top + row - 14 - (v / max) * (row - labelTop - 20);
         pts.push(x.toFixed(1) + ',' + y.toFixed(1));
       });
-      return '<text x="8" y="' + (top + 14) + '" fill="currentColor" font-size="11">' + labels[id] + '</text>' +
-        (pts.length ? '<polyline fill="none" stroke="' + colors[si % colors.length] + '" stroke-width="2" points="' + pts.join(' ') + '"></polyline>' : '');
+      var color = esc(colors[si % colors.length]);
+      var dash = DASHES[si % DASHES.length];
+      var name = labels[id] + (id === 'neon_gpt' ? ' (Jimmy only)' : '');
+      return '<text x="8" y="' + (top + labelTop) + '" fill="currentColor" font-size="' + fontPx + '">' + esc(name) + '</text>' +
+        (pts.length ? '<polyline fill="none" stroke="' + color + '" stroke-width="' + (narrow ? 2.5 : 2) + '"' + (dash ? ' stroke-dasharray="' + dash + '"' : '') + ' points="' + pts.join(' ') + '"></polyline>' : '');
     }).join('');
+    if (legend) {
+      legend.innerHTML = ids.map(function (id, si) {
+        var color = esc(colors[si % colors.length]);
+        var dash = DASHES[si % DASHES.length] ? 'border-top-style:dashed;' : '';
+        return '<li><span class="spend-swatch" style="border-top-color:' + color + ';' + dash + '" aria-hidden="true"></span>' + esc(labels[id] + (id === 'neon_gpt' ? ' (Jimmy only)' : '')) + '</li>';
+      }).join('');
+    }
   }
 
   function load() {
@@ -133,6 +215,18 @@
     days = Number(btn.getAttribute('data-days'));
     [].forEach.call(this.querySelectorAll('button'), function (b) { b.classList.toggle('active', b === btn); });
     load();
+  });
+  function redrawChart() {
+    if (state) drawChart(lastHistory.length ? lastHistory : (state.history || []));
+  }
+  document.addEventListener('oc-theme-applied', function () { redrawChart(); });
+  if (window.MutationObserver) {
+    new MutationObserver(function () { redrawChart(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] });
+  }
+  var resizeTimer = null;
+  window.addEventListener('resize', function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(redrawChart, 120);
   });
   load();
 })();

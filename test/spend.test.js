@@ -140,3 +140,21 @@ test('spend routes: 401 signed out, 200 signed in, demo refuses', async (t) => {
   assert.equal(page.status, 200);
   assert.match(await page.text(), /AI and cloud spend/);
 });
+
+test('spend UI: theme series colors, entity labels, and escaping (Roger review fixes)', () => {
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'spend.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'spend.css'), 'utf8');
+  const ejs = fs.readFileSync(path.join(__dirname, '..', 'views', 'spend.ejs'), 'utf8');
+  assert.doesNotMatch(js, /colors\s*=\s*\[\s*'#/, 'chart colors are not hardcoded');
+  assert.match(js, /getPropertyValue\('--spend-series-' \+ n\)/);
+  assert.match(js, /oc-theme-applied/);
+  for (const t of ['matrix', 'galactic', 'desert-camo', 'highland', 'steam-railway', 'neutral', 'usa']) {
+    assert.match(css, new RegExp('html\\[data-theme="' + t + '"\\]'), t + ' defines series colors');
+  }
+  assert.match(ejs, /data-entity="get_practical_tech">Get Practical Tech \(Jimmy only\)</);
+  assert.match(ejs, /id="spend-legend"/);
+  assert.match(js, /esc\(entityName\(row\.entity\)\)/);
+  assert.match(js, /stroke="' \+ color \+ '"/);
+  const contrast = spawnSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'spend-chart-contrast.js')], { encoding: 'utf8' });
+  assert.equal(contrast.status, 0, contrast.stdout + contrast.stderr);
+});

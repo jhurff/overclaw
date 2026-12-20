@@ -26,3 +26,78 @@
   .spend-cards, .spend-kpis, .spend-bars { grid-template-columns: 1fr; }
   .spend-filters button { min-height: 44px; }
 }
+
+/* Trend chart series colors, one set per built-in theme pack (WCAG 1.4.11 >= 3:1 vs --oc-bg-card). */
+:root {
+  --spend-series-1: #6cb6ff;
+  --spend-series-2: #7ee787;
+  --spend-series-3: #ffa657;
+  --spend-series-4: #d2a8ff;
+  --spend-series-5: #79c0ff;
+  --spend-series-6: #f2cc60;
+  --spend-series-dark-1: #1d4ed8;
+  --spend-series-dark-2: #15803d;
+  --spend-series-dark-3: #c2410c;
+  --spend-series-dark-4: #7e22ce;
+  --spend-series-dark-5: #0f766e;
+  --spend-series-dark-6: #a16207;
+}
+html[data-theme="matrix"] {
+  --spend-series-1: #6cb6ff;
+  --spend-series-2: #7ee787;
+  --spend-series-3: #ffa657;
+  --spend-series-4: #d2a8ff;
+  --spend-series-5: #79c0ff;
+  --spend-series-6: #f2cc60;
+}
+html[data-theme="galactic"] {
+  --spend-series-1: #3ce0ff;
+  --spend-series-2: #3ed9a0;
+  --spend-series-3: #ffb84a;
+  --spend-series-4: #c4a8ff;
+  --spend-series-5: #ff7a85;
+  --spend-series-6: #b8f4ff;
+}
+html[data-theme="desert-camo"] {
+  --spend-series-1: #9fd3ff;
+  --spend-series-2: #c5dc7a;
+  --spend-series-3: #ffc27a;
+  --spend-series-4: #e0c8ff;
+  --spend-series-5: #f4ebd8;
+  --spend-series-6: #f2cc60;
+}
+html[data-theme="highland"] {
+  --spend-series-1: #9cc4ff;
+  --spend-series-2: #a8d68a;
+  --spend-series-3: #f0b27a;
+  --spend-series-4: #d2b8f0;
+  --spend-series-5: #c4b06a;
+  --spend-series-6: #e8e2c8;
+}
+html[data-theme="steam-railway"] {
+  --spend-series-1: #9cc4ff;
+  --spend-series-2: #a9d18a;
+  --spend-series-3: #f0a868;
+  --spend-series-4: #d8b8f0;
+  --spend-series-5: #c9a14a;
+  --spend-series-6: #f2e2b0;
+}
+html[data-theme="neutral"] {
+  --spend-series-1: #1d4ed8;
+  --spend-series-2: #15803d;
+  --spend-series-3: #c2410c;
+  --spend-series-4: #7e22ce;
+  --spend-series-5: #0f766e;
+  --spend-series-6: #a16207;
+}
+html[data-theme="usa"] {
+  --spend-series-1: #0a3161;
+  --spend-series-2: #b22234;
+  --spend-series-3: #1f7a4d;
+  --spend-series-4: #6d28d9;
+  --spend-series-5: #9a3412;
+  --spend-series-6: #7a4f00;
+}
+.spend-legend { display: flex; flex-wrap: wrap; gap: .35rem .9rem; margin: .5rem 0 0; padding: 0; list-style: none; color: var(--oc-text); font-size: .85rem; }
+.spend-legend li { display: inline-flex; align-items: center; gap: .35rem; }
+.spend-legend .spend-swatch { display: inline-block; width: 1.4rem; height: 0; border-top: 3px solid currentColor; border-radius: 2px; }
