@@ -135,7 +135,11 @@
       '<div class="spend-bar" aria-hidden="true"><span style="width:' + pct + '%"></span></div></article>';
   }
   function grokCard(s) {
-    if (!s || !s.usage) return '<p class="spend-muted">Grok Bot usage is not in this snapshot.</p>';
+    if (!s || !s.usage) {
+      return entity && entity !== 'all' && entity !== 'jimmy_grok_bot'
+        ? '<p class="spend-muted">Grok Bot usage is account-wide, so it is shown under All and Grok Bot, not under this entity filter.</p>'
+        : '<p class="spend-muted">No Grok Bot usage was recorded in this snapshot.</p>';
+    }
     var u = s.usage;
     var top = u.top_bot ? (u.top_bot.name + ' ' + u.top_bot.share_pct + '%') : '—';
     return '<div>Plan ' + esc(u.plan) + '</div><div>Used ' + esc(u.weekly_used_pct) + '% · remaining ' + esc(u.weekly_remaining_pct) + '%</div>' +

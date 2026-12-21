@@ -14,6 +14,7 @@ const ClawBridge = require('./lib/ClawBridge'); // Import ClawBridge
 const swarmFeed = require('./lib/feed');
 const { buildHeartbeatHistory, deriveHeartbeatKeys } = require('./lib/agents');
 const cadenceLib = require('./lib/cadence');
+const routineHealthLib = require('./lib/routineHealth');
 const alertPolicyLib = require('./lib/alertPolicy');
 const { createAuth, seedViewerFromEnv } = require('./lib/auth');
 const ASSET_V = String(Date.now());
@@ -2349,6 +2350,59 @@ app.get('/api/swarm/cadence', async (req, res) => {
   } catch (err) {
     console.error('[swarm/cadence] error:', err.message);
     res.status(500).json({ error: 'Cadence could not be computed' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// GET /api/swarm/routine-health: latest run outcome per routine, per agent
+// (ok, failed, skipped, stuck, paused) with consecutive failure/skip counts.
+// Read-only. Slim by design: a separate endpoint so /api/swarm/cadence keeps
+// its payload size and latency. Cached for a minute. Notes are redacted and
+// heartbeat bodies are never returned. TASK-20261221-006.
+// ---------------------------------------------------------------------------
+let routineHealthCache = { at: 0, data: null, pending: null };
+async function computeRoutineHealth() {
+  if (!vaultReader) return null;
+  const now = Date.now();
+  if (routineHealthCache.data && now - routineHealthCache.at < 60 * 1000) return routineHealthCache.data;
+  if (routineHealthCache.pending) return routineHealthCache.pending;
+  routineHealthCache.pending = (async () => {
+    const [cadence, heartbeats, contents, registry] = await Promise.all([
+      computeCadence(),
+      vaultReader.listHeartbeatEntries(),
+      vaultReader.listHeartbeatContents(),
+      vaultReader.getAgentRegistry(),
+    ]);
+    const rules = (instanceConfig.readInstanceConfig() || {}).heartbeatKeyRules || [];
+    const data = routineHealthLib.buildRoutineHealth({
+      cadence, heartbeats, contents, registry,
+      deriveKeys: reg => deriveHeartbeatKeys(reg, rules),
+      now: Date.now(),
+    });
+    routineHealthCache = { at: Date.now(), data, pending: null };
+    return data;
+  })().catch(err => { routineHealthCache.pending = null; throw err; });
+  return routineHealthCache.pending;
+}
+
+app.get('/api/swarm/routine-health', async (req, res) => {
+  try {
+    const data = await computeRoutineHealth();
+    if (!data) return res.status(503).json({ error: 'Brain not available' });
+    res.set('Cache-Control', 'private, no-store');
+    const want = String(req.query.agent || '').trim().toLowerCase().slice(0, 80);
+    if (!want) return res.json(data);
+    const agents = data.agents.filter(a => a.name.toLowerCase() === want);
+    const flagged = data.flagged.filter(f => f.agent.toLowerCase() === want);
+    return res.json(Object.assign({}, data, {
+      agents,
+      flagged,
+      summary: routineHealthLib.summarize(agents, flagged),
+      filteredTo: want,
+    }));
+  } catch (err) {
+    console.error('[swarm/routine-health] error:', err.message);
+    res.status(500).json({ error: 'Routine health could not be computed' });
   }
 });
 

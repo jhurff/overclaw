@@ -16,7 +16,7 @@
 .spend-chip.watch { color: var(--oc-warning-text); }
 .spend-chip.over { color: var(--oc-danger-text, #e06c75); }
 .spend-chip.ok { color: var(--oc-success-text); }
-.spend-private { color: var(--oc-warning-text); font-weight: 700; }
+.spend-private { color: var(--oc-warning-text); font-weight: 700; margin-right: .4rem; }
 .spend-bar { height: 8px; background: var(--oc-border); border-radius: 99px; overflow: hidden; margin-top: .35rem; }
 .spend-bar > span { display: block; height: 100%; background: var(--oc-text-link); }
 #spend-chart { width: 100%; height: auto; background: var(--oc-bg-card); border: 1px solid var(--oc-border); border-radius: 10px; }
