@@ -42,6 +42,7 @@ const PAIRS = [
   ['badge ok', '--oc-success-text', null, '--oc-bg-card'],
   ['badge failed / stuck', '--oc-danger-text', null, '--oc-bg-card'],
   ['badge skipped', '--oc-warning-text', null, '--oc-bg-card'],
+  ['badge no heartbeat', '--oc-warning-text', null, '--oc-bg-card'],
   ['badge paused / base', '--oc-text-muted', null, '--oc-bg-card'],
 ];
 

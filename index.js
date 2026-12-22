@@ -2355,7 +2355,7 @@ app.get('/api/swarm/cadence', async (req, res) => {
 
 // ---------------------------------------------------------------------------
 // GET /api/swarm/routine-health: latest run outcome per routine, per agent
-// (ok, failed, skipped, stuck, paused) with consecutive failure/skip counts.
+// (ok, failed, skipped, no heartbeat, stuck, paused) with consecutive failure/skip counts.
 // Read-only. Slim by design: a separate endpoint so /api/swarm/cadence keeps
 // its payload size and latency. Cached for a minute. Notes are redacted and
 // heartbeat bodies are never returned. TASK-20261221-006.

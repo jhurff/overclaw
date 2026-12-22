@@ -953,3 +953,54 @@ test('cadence panel: content, AA contrast in every theme, and 390px phone layout
     srv.stop();
   }
 });
+
+test('Friday to Monday: a weekday job is not late for the weekend gap', () => {
+  // Mon-Fri for two weeks, then checked Monday morning before that day's run.
+  const times = [];
+  for (const [mo, d] of [[11, 30], [12, 1], [12, 2], [12, 3], [12, 4], [12, 7], [12, 8], [12, 9], [12, 10], [12, 11], [12, 14], [12, 15], [12, 16], [12, 17], [12, 18]]) {
+    times.push(et(2026, mo, d, 17, 55));
+  }
+  const base = { registry: [reg('alpha', 'Active')], registryText: REG_TEXT, heartbeats: runs('alpha', 'business-daily', times) };
+  const monday = jobOf(run({ ...base, now: et(2026, 12, 21, 10, 0) }), 'alpha', 'business-daily');
+  assert.equal(monday.weekdays, true, JSON.stringify(monday));
+  assert.equal(monday.state, 'on_time', monday.reason);
+  assert.match(monday.expectedCadence, /^weekdays/);
+  assert.doesNotMatch(monday.reason || '', /Sun Dec 20/);
+});
+
+test('a weekday job that misses a weekday is late after grace', () => {
+  const times = [];
+  for (const [mo, d] of [[12, 7], [12, 8], [12, 9], [12, 10], [12, 11], [12, 14], [12, 15]]) times.push(et(2026, 12, d, 9, 0));
+  // Missed Wednesday 12/16. Thursday morning is past two weekday intervals plus grace.
+  const job = jobOf(run({
+    registry: [reg('alpha', 'Active')], registryText: REG_TEXT,
+    heartbeats: runs('alpha', 'weekday-report', times), now: et(2026, 12, 17, 9, 31),
+  }), 'alpha', 'weekday-report');
+  assert.equal(job.weekdays, true);
+  assert.equal(job.state, 'late', job.reason);
+  assert.match(job.reason, /^No heartbeat since /);
+});
+
+test('a daily routine that misses a weekend run is late', () => {
+  const times = every(et(2026, 12, 10, 8, 0), DAY, 6); // Thu 12/10 through Tue 12/15, includes the weekend
+  const job = jobOf(run({
+    registry: [reg('alpha', 'Active')], registryText: REG_TEXT,
+    heartbeats: runs('alpha', 'nightly-sync', times), now: et(2026, 12, 17, 8, 31),
+  }), 'alpha', 'nightly-sync');
+  assert.equal(job.weekdays, false, JSON.stringify(job));
+  assert.equal(job.state, 'late', job.reason);
+});
+
+test('a declared weekday cron wins even when the recent window is only weekdays', () => {
+  const times = [et(2026, 12, 16, 16, 0), et(2026, 12, 17, 16, 0), et(2026, 12, 18, 16, 0)];
+  const job = jobOf(run({
+    registry: [reg('alpha', 'Active')],
+    registryText: REG_TEXT,
+    heartbeats: runs('alpha', 'digest', times),
+    standing: [{ taskId: 'T-wd', cadence: '0 16 * * 1-5', heartbeatJob: 'digest', standingStatus: 'active', agent: 'alpha' }],
+    now: et(2026, 12, 21, 10, 0),
+  }), 'alpha', 'digest');
+  assert.equal(job.weekdays, true, JSON.stringify(job));
+  assert.equal(job.state, 'on_time', job.reason);
+  assert.equal(job.cadenceSource, 'standing');
+});

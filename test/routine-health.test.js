@@ -115,8 +115,9 @@ test('routine outcomes: ok, failed with consecutive count, skipped, stuck, pause
   assert.equal(s.consecutiveSkips, 2);
   assert.equal(s.flagged, true);
   const st = row(out, 'alpha', 'morning-brief');
-  assert.equal(st.outcome, 'stuck', JSON.stringify(st));
+  assert.equal(st.outcome, 'no_heartbeat', JSON.stringify(st));
   assert.equal(st.flagged, true);
+  assert.match(st.note, /^No heartbeat since /);
   const p = row(out, 'alpha', 'inbox-aging');
   assert.equal(p.outcome, 'paused');
   assert.equal(p.flagged, false, 'a paused routine that is silent is not stuck');
@@ -241,7 +242,7 @@ test('GET /api/swarm/routine-health: auth, shape, slim payload, latency, no leak
     assert.match(res.headers.get('cache-control') || '', /no-store/);
     const body = await res.text();
     const data = JSON.parse(body);
-    assert.deepEqual(Object.keys(data.summary).sort(), ['cleared', 'failed', 'flagged', 'ok', 'paused', 'routines', 'skipped', 'stuck']);
+    assert.deepEqual(Object.keys(data.summary).sort(), ['cleared', 'failed', 'flagged', 'no_heartbeat', 'ok', 'paused', 'routines', 'skipped', 'stuck']);
     const alpha = data.agents.find(a => a.name === 'alpha');
     assert.ok(alpha, JSON.stringify(data).slice(0, 800));
     const feed = alpha.routines.find(r => r.job === 'feed check');
@@ -272,4 +273,37 @@ test('GET /api/swarm/routine-health: auth, shape, slim payload, latency, no leak
     child.kill('SIGTERM');
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('weekday weekend gap is not stuck, a missed weekday is no heartbeat, a daily weekend miss stays flagged', () => {
+  const weekdayTimes = [];
+  for (const [mo, d] of [[12, 7], [12, 8], [12, 9], [12, 10], [12, 11], [12, 14], [12, 15], [12, 16], [12, 17], [12, 18]]) {
+    weekdayTimes.push({ ms: et(2026, mo, d, 17, 55) });
+  }
+  const weekday = series('alpha', 'business-daily', weekdayTimes);
+  const monday = health({ registry: [reg('alpha')], heartbeats: weekday.heartbeats, contents: weekday.contents, now: et(2026, 12, 21, 10, 0) });
+  const monRow = row(monday, 'alpha', 'business-daily');
+  assert.equal(monRow.outcome, 'ok', JSON.stringify(monRow));
+  assert.equal(monRow.flagged, false);
+  assert.equal(monday.summary.stuck, 0);
+  assert.equal(monday.summary.no_heartbeat, 0);
+
+  const missed = series('alpha', 'weekday-report', [
+    { ms: et(2026, 12, 7, 9, 0) }, { ms: et(2026, 12, 8, 9, 0) }, { ms: et(2026, 12, 9, 9, 0) },
+    { ms: et(2026, 12, 10, 9, 0) }, { ms: et(2026, 12, 11, 9, 0) }, { ms: et(2026, 12, 14, 9, 0) }, { ms: et(2026, 12, 15, 9, 0) },
+  ]);
+  const thu = health({ registry: [reg('alpha')], heartbeats: missed.heartbeats, contents: missed.contents, now: et(2026, 12, 17, 9, 31) });
+  const missRow = row(thu, 'alpha', 'weekday-report');
+  assert.equal(missRow.outcome, 'no_heartbeat', JSON.stringify(missRow));
+  assert.equal(missRow.flagged, true);
+  assert.match(missRow.note, /^No heartbeat since /);
+  assert.doesNotMatch(missRow.note, /stuck/i);
+
+  const dailyTimes = [];
+  for (let i = 0; i < 6; i++) dailyTimes.push({ ms: et(2026, 12, 10, 8, 0) + i * DAY });
+  const dailyRun = series('alpha', 'nightly-sync', dailyTimes);
+  const afterWeekend = health({ registry: [reg('alpha')], heartbeats: dailyRun.heartbeats, contents: dailyRun.contents, now: et(2026, 12, 17, 8, 31) });
+  const dailyRow = row(afterWeekend, 'alpha', 'nightly-sync');
+  assert.equal(dailyRow.outcome, 'no_heartbeat', JSON.stringify(dailyRow));
+  assert.equal(dailyRow.flagged, true);
 });

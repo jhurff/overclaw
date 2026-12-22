@@ -44,6 +44,7 @@
 }
 .rh-badge.rh-ok { color: var(--oc-success-text); }
 .rh-badge.rh-failed, .rh-badge.rh-stuck { color: var(--oc-danger-text); }
+.rh-badge.rh-noheartbeat { color: var(--oc-warning-text); }
 .rh-badge.rh-skipped { color: var(--oc-warning-text); }
 .rh-badge.rh-paused { color: var(--oc-text-muted); }
 
