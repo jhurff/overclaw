@@ -307,3 +307,39 @@ test('weekday weekend gap is not stuck, a missed weekday is no heartbeat, a dail
   assert.equal(dailyRow.outcome, 'no_heartbeat', JSON.stringify(dailyRow));
   assert.equal(dailyRow.flagged, true);
 });
+
+test('declared on_demand Gunny brief replies are not flagged, while missed scheduled routines still are', () => {
+  const alec = series('alec', 'gunny-brief', [15, 16, 17, 18, 19, 20, 21].map(d => ({ ms: et(2026, 12, d, 3, 45) })));
+  const brad = series('brad', 'gunny-4am-brief', [17, 18, 19, 20, 21].map(d => ({ ms: et(2026, 12, d, 3, 46) })));
+  const gunny = series('gunny', 'cos-morning-board-report', [14, 15, 16, 17, 18, 21, 22].map(d => ({ ms: et(2026, 12, d, 4, 35) })));
+  const dailyMiss = series('alpha', 'nightly-sync', [16, 17, 18, 19, 20, 21].map(d => ({ ms: et(2026, 12, d, 8, 0) })));
+  const weekdayMiss = series('alpha', 'weekday-report', [14, 15, 16, 17, 18, 21].map(d => ({ ms: et(2026, 12, d, 9, 0) })));
+  const parts = [alec, brad, gunny, dailyMiss, weekdayMiss];
+  const heartbeats = parts.flatMap(p => p.heartbeats);
+  const contents = new Map(parts.flatMap(p => [...p.contents]));
+  const registry = ['alec', 'brad', 'gunny', 'alpha'].map(reg);
+
+  for (const now of [et(2026, 12, 23, 10, 30), et(2026, 12, 30, 10, 30)]) {
+    const out = health({ registry, heartbeats, contents, now });
+    for (const [agent, job] of [['alec', 'gunny-brief'], ['brad', 'gunny-4am-brief']]) {
+      assert.equal(row(out, agent, job), undefined, agent + ' ' + job + ' should not be judged');
+      assert.ok(!out.flagged.some(f => f.agent === agent && f.job === job.replace(/-/g, ' ')), agent + ' flagged');
+    }
+  }
+
+  // Late after 2 intervals + 30 min: by Thu 12/24 6 AM the missed Wed runs are flagged.
+  const wed = health({ registry, heartbeats, contents, now: et(2026, 12, 24, 6, 0) });
+  const morning = row(wed, 'gunny', 'cos-morning-board-report');
+  assert.equal(morning.outcome, 'no_heartbeat', JSON.stringify(morning));
+  assert.equal(morning.flagged, true);
+  const weekday = row(wed, 'alpha', 'weekday-report');
+  assert.equal(weekday.outcome, 'no_heartbeat', JSON.stringify(weekday));
+  assert.equal(weekday.flagged, true);
+  const names = wed.flagged.map(f => f.agent + '/' + f.job).sort();
+  assert.deepEqual(names, ['alpha/nightly sync', 'alpha/weekday report', 'gunny/cos morning board report']);
+
+  const thu = health({ registry, heartbeats, contents, now: et(2026, 12, 24, 8, 31) });
+  const daily = row(thu, 'alpha', 'nightly-sync');
+  assert.equal(daily.outcome, 'no_heartbeat', JSON.stringify(daily));
+  assert.equal(daily.flagged, true);
+});

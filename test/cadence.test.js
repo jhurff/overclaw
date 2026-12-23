@@ -997,6 +997,8 @@ test('a routine that ran on weekends before a weekday change is not flagged for 
     ['peter', 'synthetic site checks', '0 7,19 * * 1-5'],
     ['alec', 'ftm social leads', '30 7 * * 1-5'],
     ['alec', 'ftm referral partners', '15 8 * * 1-5'],
+    ['alec', 'gunny brief', 'on_demand'],
+    ['brad', 'gunny 4am brief', 'on_demand'],
   ]);
 
   const synthetic = [];
@@ -1068,4 +1070,63 @@ test('a declared weekday cron wins even when the recent window is only weekdays'
   assert.equal(job.weekdays, true, JSON.stringify(job));
   assert.equal(job.state, 'on_time', job.reason);
   assert.equal(job.cadenceSource, 'standing');
+});
+
+test('reply-on-request Gunny brief jobs are declared on_demand and stay unflagged across multi-day gaps', () => {
+  const alecTimes = [15, 16, 17, 18, 19, 20, 21].map((d, i) => et(2026, 12, d, 3, [40, 50, 40, 50, 42, 40, 48][i]));
+  const bradTimes = [17, 18, 19, 20, 21].map((d, i) => et(2026, 12, d, 3, [38, 53, 43, 40, 46][i]));
+  const heartbeats = [...runs('alec', 'gunny-brief', alecTimes), ...runs('brad', 'gunny-4am-brief', bradTimes)];
+  const registry = [reg('alec', 'Active'), reg('brad', 'Active')];
+  // Without the declaration both read as daily and are late by Wed 12/23.
+  const undeclared = { registry, registryText: REG_TEXT, heartbeats, declaredSchedules: [], now: et(2026, 12, 23, 10, 30) };
+  assert.equal(jobOf(run(undeclared), 'alec', 'gunny-brief').state, 'late');
+  assert.equal(jobOf(run(undeclared), 'brad', 'gunny-4am-brief').state, 'late');
+
+  for (const now of [et(2026, 12, 23, 10, 30), et(2026, 12, 28, 10, 0), et(2026, 12, 30, 10, 0)]) {
+    const out = run({ registry, registryText: REG_TEXT, heartbeats, now });
+    for (const [agent, job] of [['alec', 'gunny-brief'], ['brad', 'gunny-4am-brief']]) {
+      const row = jobOf(out, agent, job);
+      assert.equal(row.state, 'on_demand', agent + ' ' + new Date(now).toISOString() + ' ' + JSON.stringify(row));
+      assert.equal(row.cadenceSource, 'declared');
+    }
+    assert.equal(out.summary.jobs.late, 0, JSON.stringify(out.summary.jobs));
+  }
+
+  // The declaration is per agent and per job: another agent's "gunny brief" is not covered.
+  const other = jobOf(run({
+    registry: [reg('charlie', 'Active')], registryText: REG_TEXT,
+    heartbeats: runs('charlie', 'gunny-brief', alecTimes), now: et(2026, 12, 23, 10, 30),
+  }), 'charlie', 'gunny-brief');
+  assert.equal(other.state, 'late', other.reason);
+});
+
+test('real missed daily and weekday routines, including Gunny cos morning board report, are still late', () => {
+  const registry = [reg('gunny', 'Active'), reg('alpha', 'Active')];
+  const morning = [14, 15, 16, 17, 18, 21, 22].map(d => et(2026, 12, d, 4, 35));
+  const dailyTimes = [16, 17, 18, 19, 20, 21, 22].map(d => et(2026, 12, d, 8, 0));
+  const weekdayTimes = [14, 15, 16, 17, 18, 21, 22].map(d => et(2026, 12, d, 9, 0));
+  const heartbeats = [
+    ...runs('gunny', 'cos-morning-board-report', morning),
+    ...runs('alpha', 'nightly-sync', dailyTimes),
+    ...runs('alpha', 'weekday-report', weekdayTimes),
+    // Reply jobs that must not hide the misses above.
+    ...runs('alec', 'gunny-brief', [15, 16, 17, 18, 19, 20, 21].map(d => et(2026, 12, d, 3, 45))),
+  ];
+  const all = [...registry, reg('alec', 'Active')];
+  const onTime = run({ registry: all, registryText: REG_TEXT, heartbeats, now: et(2026, 12, 23, 4, 50) });
+  assert.equal(jobOf(onTime, 'gunny', 'cos-morning-board-report').state, 'on_time');
+
+  // Wednesday 12/23 morning report never ran. Late after 2 daily intervals + 30 min,
+  // so by Thursday 12/24 6 AM it is late.
+  const missed = run({ registry: all, registryText: REG_TEXT, heartbeats, now: et(2026, 12, 24, 6, 0) });
+  const gunny = jobOf(missed, 'gunny', 'cos-morning-board-report');
+  assert.equal(gunny.state, 'late', gunny.reason);
+  assert.equal(jobOf(missed, 'alec', 'gunny-brief').state, 'on_demand');
+
+  // Daily job last ran Tue 12/22 8 AM; missed Wed 12/23.
+  const dailyMiss = jobOf(run({ registry: all, registryText: REG_TEXT, heartbeats, now: et(2026, 12, 24, 8, 31) }), 'alpha', 'nightly-sync');
+  assert.equal(dailyMiss.state, 'late', dailyMiss.reason);
+  // Weekday job last ran Tue 12/22 9 AM; missed Wed 12/23.
+  const weekdayMiss = jobOf(run({ registry: all, registryText: REG_TEXT, heartbeats, now: et(2026, 12, 24, 11, 0) }), 'alpha', 'weekday-report');
+  assert.equal(weekdayMiss.state, 'late', weekdayMiss.reason);
 });

@@ -17,6 +17,20 @@
       "job": "ftm referral partners",
       "cadence": "15 8 * * 1-5",
       "since": "2026-12-21"
+    },
+    {
+      "agent": "alec",
+      "job": "gunny brief",
+      "cadence": "on_demand",
+      "since": "2026-12-23",
+      "reason": "Reply to Gunny's brief ask (heartbeat job gunny-4am-brief-reply), not a scheduled routine. TASK-20261223-029."
+    },
+    {
+      "agent": "brad",
+      "job": "gunny 4am brief",
+      "cadence": "on_demand",
+      "since": "2026-12-23",
+      "reason": "Reply to Gunny's 4 AM brief ask, not a scheduled routine. TASK-20261223-029."
     }
   ]
 }
