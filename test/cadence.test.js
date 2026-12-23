@@ -991,6 +991,71 @@ test('a daily routine that misses a weekend run is late', () => {
   assert.equal(job.state, 'late', job.reason);
 });
 
+test('a routine that ran on weekends before a weekday change is not flagged for the weekend or the 12 hour gap', () => {
+  const declared = cadence.loadDeclaredSchedules();
+  assert.deepEqual(declared.map(row => [row.agent, row.job, row.cadence]), [
+    ['peter', 'synthetic site checks', '0 7,19 * * 1-5'],
+    ['alec', 'ftm social leads', '30 7 * * 1-5'],
+    ['alec', 'ftm referral partners', '15 8 * * 1-5'],
+  ]);
+
+  const synthetic = [];
+  // Old rhythm ran on the weekend, four times a day. From 12/21 it is 7 AM and 7 PM on weekdays.
+  for (const [mo, d] of [[12, 18], [12, 19], [12, 20]]) {
+    for (const h of [7, 11, 15, 19]) synthetic.push(et(2026, mo, d, h, 0));
+  }
+  for (const [mo, d] of [[12, 21], [12, 22], [12, 23], [12, 24], [12, 25]]) {
+    synthetic.push(et(2026, mo, d, 7, 5), et(2026, mo, d, 19, 5));
+  }
+  const syntheticBase = {
+    registry: [reg('peter', 'Active')],
+    registryText: REG_TEXT,
+    heartbeats: runs('peter', 'synthetic-site-checks', synthetic),
+  };
+  const afternoon = jobOf(run({ ...syntheticBase, now: et(2026, 12, 23, 15, 40) }), 'peter', 'synthetic site checks');
+  assert.equal(afternoon.weekdays, true, JSON.stringify(afternoon));
+  assert.equal(afternoon.cadenceSource, 'declared');
+  assert.match(afternoon.expectedCadence, /every 12 h/);
+  assert.equal(afternoon.state, 'on_time', afternoon.reason);
+  for (const when of [et(2026, 12, 25, 12, 0), et(2026, 12, 26, 12, 0), et(2026, 12, 27, 12, 0), et(2026, 12, 28, 6, 30)]) {
+    const job = jobOf(run({ ...syntheticBase, now: when }), 'peter', 'synthetic site checks');
+    assert.equal(job.state, 'on_time', new Date(when).toISOString() + ' ' + job.reason);
+  }
+  // Thursday 12/24 and Friday morning never ran. Friday 7:31 AM is past two 12 h intervals plus grace.
+  const missedSynthetic = synthetic.filter(ms => ms < et(2026, 12, 24, 0, 0));
+  const syntheticMiss = jobOf(run({
+    ...syntheticBase,
+    heartbeats: runs('peter', 'synthetic-site-checks', missedSynthetic),
+    now: et(2026, 12, 25, 7, 31),
+  }), 'peter', 'synthetic site checks');
+  assert.equal(syntheticMiss.state, 'late', syntheticMiss.reason);
+
+  for (const [job, hour, minute] of [['ftm-social-leads', 7, 30], ['ftm-referral-partners', 8, 15]]) {
+    const times = [];
+    for (const [mo, d] of [[12, 16], [12, 17], [12, 18], [12, 19], [12, 20], [12, 21], [12, 22], [12, 23], [12, 24], [12, 25]]) {
+      times.push(et(2026, mo, d, hour, minute));
+    }
+    const base = {
+      registry: [reg('alec', 'Active')],
+      registryText: REG_TEXT,
+      heartbeats: runs('alec', job, times),
+    };
+    for (const when of [et(2026, 12, 25, 12, 0), et(2026, 12, 27, 12, 0), et(2026, 12, 28, 6, 30)]) {
+      const row = jobOf(run({ ...base, now: when }), 'alec', job.replace(/-/g, ' '));
+      assert.equal(row.weekdays, true, job + ' ' + JSON.stringify(row));
+      assert.equal(row.state, 'on_time', job + ' ' + new Date(when).toISOString() + ' ' + row.reason);
+    }
+    // Missed Thursday and Friday. Friday, 31 minutes after the usual run, is late.
+    const missed = times.filter(ms => ms < et(2026, 12, 24, 0, 0));
+    const late = jobOf(run({
+      ...base,
+      heartbeats: runs('alec', job, missed),
+      now: et(2026, 12, 25, hour, minute + 31),
+    }), 'alec', job.replace(/-/g, ' '));
+    assert.equal(late.state, 'late', job + ' ' + late.reason);
+  }
+});
+
 test('a declared weekday cron wins even when the recent window is only weekdays', () => {
   const times = [et(2026, 12, 16, 16, 0), et(2026, 12, 17, 16, 0), et(2026, 12, 18, 16, 0)];
   const job = jobOf(run({

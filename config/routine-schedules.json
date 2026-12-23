@@ -1,0 +1,22 @@
+{
+  "schedules": [
+    {
+      "agent": "peter",
+      "job": "synthetic site checks",
+      "cadence": "0 7,19 * * 1-5",
+      "since": "2026-12-21"
+    },
+    {
+      "agent": "alec",
+      "job": "ftm social leads",
+      "cadence": "30 7 * * 1-5",
+      "since": "2026-12-21"
+    },
+    {
+      "agent": "alec",
+      "job": "ftm referral partners",
+      "cadence": "15 8 * * 1-5",
+      "since": "2026-12-21"
+    }
+  ]
+}
