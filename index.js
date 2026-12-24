@@ -2288,10 +2288,12 @@ async function computeCadence() {
   if (cadenceCache.data && now - cadenceCache.at < 60 * 1000) return cadenceCache.data;
   if (cadenceCache.pending) return cadenceCache.pending;
   cadenceCache.pending = (async () => {
-    const [registry, registryText, heartbeats] = await Promise.all([
+    const [registry, registryText, heartbeats, heartbeatContents] = await Promise.all([
       vaultReader.getAgentRegistry(),
       vaultReader.getAgentRegistryText().catch(() => ''),
       vaultReader.listHeartbeatEntries(),
+      // Times a date-only heartbeat name from a timestamp in its content (TASK-20261224-009).
+      vaultReader.listHeartbeatContents().catch(() => null),
     ]);
     let standing = [];
     let standingAvailable = true;
@@ -2316,7 +2318,7 @@ async function computeCadence() {
     }
     const rules = (instanceConfig.readInstanceConfig() || {}).heartbeatKeyRules || [];
     const data = cadenceLib.buildCadence({
-      registry, registryText, heartbeats, standing, routinePausesText,
+      registry, registryText, heartbeats, standing, routinePausesText, contents: heartbeatContents,
       retiredPolicy: alertPolicyLib.loadRetiredPolicy(),
       deriveKeys: reg => deriveHeartbeatKeys(reg, rules),
       matchRetired: alertPolicyLib.matchRetired,

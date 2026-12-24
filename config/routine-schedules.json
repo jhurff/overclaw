@@ -31,6 +31,13 @@
       "cadence": "on_demand",
       "since": "2026-12-23",
       "reason": "Reply to Gunny's 4 AM brief ask, not a scheduled routine. TASK-20261223-029."
+    },
+    {
+      "agent": "buster",
+      "job": "gunny 4am brief",
+      "cadence": "on_demand",
+      "since": "2026-12-24",
+      "reason": "Reply to Gunny's 4 AM brief ask (session logs cite the ask, e.g. ask-gzm3bs on 12/21), not a scheduled routine. Registry lists no routines for Buster. TASK-20261224-009."
     }
   ]
 }

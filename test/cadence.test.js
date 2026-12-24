@@ -999,6 +999,7 @@ test('a routine that ran on weekends before a weekday change is not flagged for 
     ['alec', 'ftm referral partners', '15 8 * * 1-5'],
     ['alec', 'gunny brief', 'on_demand'],
     ['brad', 'gunny 4am brief', 'on_demand'],
+    ['buster', 'gunny 4am brief', 'on_demand'],
   ]);
 
   const synthetic = [];
