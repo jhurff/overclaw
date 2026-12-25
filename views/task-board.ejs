@@ -347,6 +347,85 @@
       .kb-card .task-title, .kb-card a.task-title { font-size:1rem; }
     }
 
+    /* ── Actionable Stuck & Waiting panels (Day 17) ── */
+    .stuck-summary-bar, .waiting-apart-bar {
+      flex-shrink:0;
+      background:var(--oc-bg-card);
+      border:1px solid var(--oc-border);
+      border-radius:8px;
+      margin-bottom:0.55rem;
+      overflow:hidden;
+      max-width:100%;
+    }
+    .stuck-summary-bar { border-left:3px solid var(--oc-danger); }
+    .waiting-apart-bar { border-left:3px solid var(--oc-info); }
+    .stuck-summary-header, .waiting-apart-header {
+      display:flex; align-items:center; justify-content:space-between; gap:0.5rem;
+      padding:0.45rem 0.75rem; cursor:pointer; user-select:none; flex-wrap:wrap;
+      min-width:0;
+    }
+    .stuck-summary-title {
+      font-size:0.78rem; font-weight:700; color:var(--oc-danger-text);
+      display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap; min-width:0;
+    }
+    .waiting-apart-title {
+      font-size:0.76rem; font-weight:600; color:var(--oc-info-text);
+      display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap; min-width:0;
+    }
+    .stuck-class-pills {
+      display:flex; align-items:center; gap:0.35rem; flex-wrap:wrap; min-width:0;
+    }
+    .stuck-class-pill {
+      font-size:0.65rem; font-weight:700; padding:1px 7px; border-radius:9999px;
+      border:1px solid var(--oc-border); background:var(--oc-bg); color:var(--oc-text);
+      white-space:nowrap;
+    }
+    .stuck-class-pill.cls-overdue { border-color:var(--oc-danger); color:var(--oc-danger-text); }
+    .stuck-class-pill.cls-idle    { border-color:var(--oc-warning); color:var(--oc-warning-text); }
+    .stuck-class-pill.cls-waiting { border-color:var(--oc-info); color:var(--oc-info-text); }
+    .stuck-class-pill.cls-epic    { border-color:var(--oc-border-strong); color:var(--oc-text); }
+    .stuck-summary-body, .waiting-apart-body {
+      display:none; padding:0.45rem 0.75rem 0.6rem;
+      border-top:1px solid var(--oc-border);
+      gap:0.4rem; flex-direction:column;
+    }
+    .stuck-summary-bar.expanded .stuck-summary-body,
+    .waiting-apart-bar.expanded .waiting-apart-body { display:flex; }
+    .stuck-row-item, .waiting-row-item {
+      display:flex; align-items:center; justify-content:space-between; gap:0.5rem;
+      padding:0.35rem 0.5rem; border-radius:6px;
+      background:var(--oc-bg); border:1px solid var(--oc-border);
+      font-size:0.75rem; flex-wrap:wrap; min-width:0; max-width:100%;
+    }
+    .stuck-row-main {
+      display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;
+      min-width:0; flex:1 1 200px; overflow-wrap:anywhere;
+    }
+    .stuck-row-meta {
+      display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap; min-width:0;
+    }
+    .stuck-row-title { color:var(--oc-text); font-weight:500; overflow-wrap:anywhere; }
+    .next-actor-chip {
+      font-size:0.66rem; font-weight:600; padding:1px 6px; border-radius:4px;
+      background:var(--oc-bg-card); border:1px solid var(--oc-border);
+      color:var(--oc-text); white-space:nowrap;
+    }
+    .waiting-action {
+      background:var(--oc-bg-card); border-left:2px solid var(--oc-info);
+      padding:0.25rem 0.45rem; border-radius:4px; margin:4px 0 3px;
+      font-size:0.69rem; color:var(--oc-info-text); overflow-wrap:anywhere;
+    }
+    .epic-child-note {
+      background:var(--oc-bg-card); border-left:2px solid var(--oc-border-strong);
+      padding:0.22rem 0.45rem; border-radius:4px; margin:4px 0 3px;
+      font-size:0.68rem; color:var(--oc-text-muted); overflow-wrap:anywhere;
+    }
+    .waiting-count-badge {
+      font-size:0.63rem; background:var(--oc-info-soft);
+      color:var(--oc-info-text); border-radius:9999px;
+      padding:1px 6px; font-weight:600; margin-left:4px;
+    }
+
     /* ── Stuck tasks (stale / overdue in-progress) ── */
     .kb-card.is-stuck { border-left:2px solid var(--oc-danger) !important; background:rgba(249,115,22,0.07) !important; }
     .stuck-action {
@@ -757,6 +836,31 @@
         <div class="jimmy-queue-body" id="jq-body"></div>
       </div>
 
+      <% if (boardKind !== 'standing') { %>
+      <!-- Actionable Stuck summary (headline count matches listed rows 1-to-1) -->
+      <div class="stuck-summary-bar expanded" id="stuck-summary-bar" style="display:none">
+        <div class="stuck-summary-header" onclick="document.getElementById('stuck-summary-bar').classList.toggle('expanded')">
+          <div class="stuck-summary-title">
+            ⚠️ Actionable Stuck
+            <span class="stuck-count-badge" id="stuck-summary-count">0</span>
+          </div>
+          <div class="stuck-class-pills" id="stuck-summary-pills"></div>
+        </div>
+        <div class="stuck-summary-body" id="stuck-summary-body"></div>
+      </div>
+
+      <!-- Waiting with future follow-up (shown apart, NOT counted as stuck) -->
+      <div class="waiting-apart-bar" id="waiting-apart-bar" style="display:none">
+        <div class="waiting-apart-header" onclick="document.getElementById('waiting-apart-bar').classList.toggle('expanded')">
+          <div class="waiting-apart-title">
+            ⏳ Waiting (future follow-up · not counted as stuck)
+            <span class="waiting-count-badge" id="waiting-apart-count">0</span>
+          </div>
+        </div>
+        <div class="waiting-apart-body" id="waiting-apart-body"></div>
+      </div>
+      <% } %>
+
       <!-- Vault error -->
       <div class="tb-error" id="vault-error"></div>
 
@@ -993,13 +1097,27 @@
             onclick="event.stopPropagation();assignTask(this)">\u2192 Start</button>
         </div>`;
       } else if (st === 'inProgress' && task.isStuck) {
-        const icon2 = task.isOverdue ? '\u23f0' : '\u23f1';
-        const lbl2  = task.isOverdue ? `Overdue ${task.overdueDays}d` : `Stale ${task.staleDays}d`;
+        const cls = task.stuckClass || (task.isOverdue ? 'overdue' : 'idle');
+        const clsMeta = {
+          overdue: { icon: '\u23f0', label: `Overdue ${task.overdueDays||''}d` },
+          waiting: { icon: '\u23f3', label: `Waiting ${task.staleDays||''}d` },
+          epic:    { icon: '\ud83d\udcc2', label: task.epicChildrenCount ? `Epic (+${task.epicChildrenCount} children)` : 'Epic' },
+          idle:    { icon: '\u23f1', label: `Idle ${task.staleDays||''}d` },
+        }[cls] || { icon: '\u23f1', label: 'Stuck' };
+        const actorSafe = String(task.nextActor || task.agent || 'unassigned').replace(/</g,'&lt;').replace(/>/g,'&gt;');
         actionEl = `<div class="task-action stuck-action">
-          <div class="stuck-action-label">${icon2} ${lbl2}</div>
+          <div class="stuck-action-label"><span class="stuck-class-pill cls-${cls}">${cls}</span> ${clsMeta.icon} ${clsMeta.label}</div>
+          <div class="stuck-row-meta" style="margin-bottom:4px"><span class="next-actor-chip">Next: ${actorSafe}</span></div>
           <button class="escalate-btn" data-task-id="${task.taskId}"
             onclick="event.stopPropagation();escalateTask(this.dataset.taskId,this)">\u2192 Block</button>
         </div>`;
+      } else if (st === 'inProgress' && task.isWaiting && task.waitingUntil) {
+        const actorSafe = String(task.nextActor || task.agent || '').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+        const untilSafe = String(task.waitingUntil).replace(/</g,'&lt;').replace(/>/g,'&gt;');
+        actionEl = `<div class="waiting-action">\u23f3 Waiting \u00b7 follow up ${untilSafe}${actorSafe ? ' \u00b7 Next: ' + actorSafe : ''}</div>`;
+      } else if (st === 'inProgress' && task.groupedUnderEpic) {
+        const epicSafe = String(task.groupedUnderEpic).replace(/</g,'&lt;').replace(/>/g,'&gt;');
+        actionEl = `<div class="epic-child-note">Grouped under epic ${epicSafe} \u00b7 counts once</div>`;
       } else if (st === 'blocked') {
         const rTxt  = (task.reason||'').replace(/</g,'&lt;').replace(/>/g,'&gt;');
         const short = rTxt.length > 90 ? rTxt.slice(0,90)+'\u2026' : rTxt;
@@ -1122,11 +1240,14 @@
           return;
         }
         document.getElementById('count-inbox').textContent      = data.inbox.length;
-        const stuckCount = (data.inProgress || []).filter(t => t.isStuck).length;
+        const stuckRows   = (data.inProgress || []).filter(t => t.isStuck === true);
+        const waitingRows = (data.inProgress || []).filter(t => t.isWaiting === true && !t.isStuck);
+        const stuckCount  = stuckRows.length;
         const wipCountEl  = document.getElementById('count-inprogress');
-        wipCountEl.innerHTML = stuckCount > 0
-          ? data.inProgress.length + ' <span class="stuck-count-badge">\u26a0\ufe0f\u2009' + stuckCount + ' stuck</span>'
-          : String(data.inProgress.length);
+        wipCountEl.innerHTML = data.inProgress.length
+          + (stuckCount > 0 ? ' <span class="stuck-count-badge">\u26a0\ufe0f\u2009' + stuckCount + ' stuck</span>' : '')
+          + (waitingRows.length > 0 ? ' <span class="waiting-count-badge">\u23f3\u2009' + waitingRows.length + ' waiting</span>' : '');
+        renderStuckAndWaiting(stuckRows, waitingRows);
         document.getElementById('count-blocked').textContent    = data.blocked.length;
         document.getElementById('count-done').textContent       = data.done.length;
         // Sync mobile tab counts
@@ -1162,6 +1283,84 @@
         ts.textContent = '· error: ' + e.message;
       } finally {
         btn.disabled = false; btn.textContent = '↻ Sync';
+      }
+    }
+
+    function escHtml(s) {
+      return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    function renderStuckAndWaiting(stuckRows, waitingRows) {
+      const stuckBar = document.getElementById('stuck-summary-bar');
+      const waitBar  = document.getElementById('waiting-apart-bar');
+      if (stuckBar) {
+        if (!stuckRows.length) {
+          stuckBar.style.display = 'none';
+        } else {
+          stuckBar.style.display = '';
+          const cntEl = document.getElementById('stuck-summary-count');
+          const pillsEl = document.getElementById('stuck-summary-pills');
+          const bodyEl = document.getElementById('stuck-summary-body');
+          if (cntEl) cntEl.textContent = String(stuckRows.length);
+          const counts = { overdue: 0, idle: 0, waiting: 0, epic: 0 };
+          stuckRows.forEach(t => { const c = t.stuckClass || 'idle'; counts[c] = (counts[c] || 0) + 1; });
+          if (pillsEl) {
+            pillsEl.innerHTML = ['overdue','idle','waiting','epic']
+              .filter(c => counts[c] > 0)
+              .map(c => `<span class="stuck-class-pill cls-${c}">${counts[c]} ${c}</span>`)
+              .join('');
+          }
+          if (bodyEl) {
+            bodyEl.innerHTML = stuckRows.map(t => {
+              const cls = escHtml(t.stuckClass || 'idle');
+              const tid = escHtml(t.taskId || '');
+              const titleRaw = (t.shortName || t.title || '(untitled)').replace(/\*\*/g,'').trim();
+              const title = escHtml(titleRaw.length > 72 ? titleRaw.slice(0,72) + '\u2026' : titleRaw);
+              const actor = escHtml(t.nextActor || t.agent || 'unassigned');
+              const extra = t.epicChildrenCount ? ` <span class="stuck-class-pill cls-epic">+${t.epicChildrenCount} children</span>` : '';
+              return `<div class="stuck-row-item" data-stuck-class="${cls}" data-task-id="${tid}">
+                <div class="stuck-row-main">
+                  <span class="stuck-class-pill cls-${cls}">${cls}</span>
+                  <span class="task-id">${tid}</span>
+                  <span class="stuck-row-title">${title}</span>${extra}
+                </div>
+                <div class="stuck-row-meta">
+                  <span class="next-actor-chip">Next: ${actor}</span>
+                </div>
+              </div>`;
+            }).join('');
+          }
+        }
+      }
+      if (waitBar) {
+        if (!waitingRows.length) {
+          waitBar.style.display = 'none';
+        } else {
+          waitBar.style.display = '';
+          const cntEl = document.getElementById('waiting-apart-count');
+          const bodyEl = document.getElementById('waiting-apart-body');
+          if (cntEl) cntEl.textContent = String(waitingRows.length);
+          if (bodyEl) {
+            bodyEl.innerHTML = waitingRows.map(t => {
+              const tid = escHtml(t.taskId || '');
+              const titleRaw = (t.shortName || t.title || '(untitled)').replace(/\*\*/g,'').trim();
+              const title = escHtml(titleRaw.length > 72 ? titleRaw.slice(0,72) + '\u2026' : titleRaw);
+              const until = escHtml(t.waitingUntil || t.deadline || '');
+              const actor = escHtml(t.nextActor || t.agent || '');
+              return `<div class="waiting-row-item" data-task-id="${tid}">
+                <div class="stuck-row-main">
+                  <span class="stuck-class-pill cls-waiting">waiting</span>
+                  <span class="task-id">${tid}</span>
+                  <span class="stuck-row-title">${title}</span>
+                </div>
+                <div class="stuck-row-meta">
+                  <span class="kb-date">follow up ${until}</span>
+                  ${actor ? `<span class="next-actor-chip">Next: ${actor}</span>` : ''}
+                </div>
+              </div>`;
+            }).join('');
+          }
+        }
       }
     }
 

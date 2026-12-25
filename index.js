@@ -330,7 +330,7 @@ function getAgentIdFromSessionKey(sessionKey) {
 // ---------------------------------------------------------------------------
 const STUCK_DAYS_DEFAULT = parseInt(ocConfig.stuckDaysThreshold || '5', 10);
 
-const { flagStuckTask: flagStuckTaskAt } = require('./lib/taskFlags');
+const { flagStuckTask: flagStuckTaskAt, flagTaskBoardStuck: flagTaskBoardStuckAt } = require('./lib/taskFlags');
 
 /**
  * Mutates a task object with isStuck / isOverdue / isStale / staleDays / stuckReason.
@@ -338,6 +338,9 @@ const { flagStuckTask: flagStuckTaskAt } = require('./lib/taskFlags');
  */
 function flagStuckTask(task, now = Date.now(), stuckDays = STUCK_DAYS_DEFAULT) {
   return flagStuckTaskAt(task, now, stuckDays);
+}
+function flagTaskBoardStuck(board, now = Date.now(), stuckDays = STUCK_DAYS_DEFAULT) {
+  return flagTaskBoardStuckAt(board, now, stuckDays);
 }
 
 /**
@@ -1486,10 +1489,9 @@ app.get('/api/vault/task-board', async (req, res) => {
     const status = await vaultReader.isAvailable();
     if (!status.available) return vaultUnavailable(res, status.error);
     const data = await vaultReader.getTaskBoard();
-    // Annotate in-progress tasks with stuck flags before sending to client
+    // Annotate in-progress tasks with actionable stuck flags before sending to client
     const now = Date.now();
-    (data.inProgress || []).forEach(t => flagStuckTask(t, now));
-    if (data.stats) data.stats.stuck = (data.inProgress || []).filter(t => t.isStuck).length;
+    flagTaskBoardStuck(data, now);
     const typeFilter = String(req.query.type || '').toLowerCase();
     if (typeFilter === 'project' || typeFilter === 'standing') {
       applyTaskBoardTypeFilter(data, typeFilter);
@@ -2187,8 +2189,7 @@ async function loadSwarmBoardAndAgents() {
     catch (e) { console.warn('[swarm/summary] agents: ' + e.message); }
   }
   const now = Date.now();
-  (taskBoard.inProgress || []).forEach(t => flagStuckTask(t, now));
-  if (taskBoard.stats) taskBoard.stats.stuck = (taskBoard.inProgress||[]).filter(t=>t.isStuck).length;
+  flagTaskBoardStuck(taskBoard, now);
   return { taskBoard, agents };
 }
 

@@ -38,6 +38,13 @@
       "cadence": "on_demand",
       "since": "2026-12-24",
       "reason": "Reply to Gunny's 4 AM brief ask (session logs cite the ask, e.g. ask-gzm3bs on 12/21), not a scheduled routine. Registry lists no routines for Buster. TASK-20261224-009."
+    },
+    {
+      "agent": "lex",
+      "job": "morning queue",
+      "cadence": "on_demand",
+      "since": "2026-12-25",
+      "reason": "Lex runs in Cursor on BrightMove MBP only when started (Agent Registry lists no morning queue routine; runs occurred irregularly on 12/16 6:15 AM, 12/21 11:33 AM, 12/22 5:57 AM, 12/23 5:40 AM, and 12/24-12/25 logged to Logs/Lex without heartbeats). TASK-20261225-008."
     }
   ]
 }
