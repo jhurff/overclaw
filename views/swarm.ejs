@@ -517,8 +517,11 @@
         document.getElementById('stat-inbox').textContent      = s.inbox      ?? ' - ';
         document.getElementById('stat-inprogress').textContent = s.inProgress ?? ' - ';
         const stuckEl = document.getElementById('stat-stuck');
-        if ((s.stuck || 0) > 0) { stuckEl.textContent = '\u26a0\ufe0f ' + s.stuck + ' stuck'; stuckEl.style.display = 'block'; }
-        else { stuckEl.style.display = 'none'; }
+        if ((s.stuck || 0) > 0) {
+          stuckEl.textContent = '\u26a0\ufe0f ' + s.stuck + ' stuck';
+          stuckEl.title = s.waiting > 0 ? (s.stuck + ' actionable stuck (' + s.waiting + ' waiting with future follow-up shown apart)') : '';
+          stuckEl.style.display = 'block';
+        } else { stuckEl.style.display = 'none'; }
         document.getElementById('stat-blocked').textContent    = s.blocked    ?? ' - ';
         document.getElementById('stat-done').textContent       = s.done       ?? ' - ';
 
