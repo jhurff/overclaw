@@ -2409,6 +2409,188 @@ app.get('/api/swarm/routine-health', async (req, res) => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// False-alarm ledger by monitor (TASK-20261226-009, OverClaw Day 18).
+// Observes the three live monitors (heartbeat alerts, routine health, Task Board
+// stuck) and records flags going forward in brain.db. No backfill.
+// ---------------------------------------------------------------------------
+const flagLedger = require('./lib/flagLedger');
+const FLAG_LEDGER_INTERVAL_MS = 5 * 60 * 1000;
+let flagLedgerDb = null;
+let flagLedgerLastObserve = 0;
+let flagLedgerPending = null;
+
+function flagLedgerHandle() {
+  if (flagLedgerDb) return flagLedgerDb;
+  if (!brainStore || !brainStore.db) return null;
+  flagLedger.ensureSchema(brainStore.db);
+  flagLedgerDb = brainStore.db;
+  return flagLedgerDb;
+}
+
+function parseFmSafe(content) {
+  try { return (vaultReader && vaultReader._parseFrontmatter(content)) || {}; } catch { return {}; }
+}
+
+async function buildFlagLedgerSnapshot(now) {
+  const snap = { errors: {} };
+  // 1. Heartbeat alerts
+  try {
+    if (!vaultReader) throw new Error('vault unavailable');
+    const alerts = await vaultReader.getAlerts({ nowMs: now });
+    const listed = new Map();
+    const active = [];
+    for (const a of alerts || []) {
+      const key = flagLedger.heartbeatKey(a.relPath || a.docPath || a.filename);
+      if (!key) continue;
+      if (!listed.has(key) || (listed.get(key).isResolved && !a.isResolved)) listed.set(key, a);
+      if (!a.isResolved) {
+        const who = a.subAgent ? a.machine + '/' + a.subAgent : (a.machine || '');
+        active.push({ key, item: (who ? who + ': ' : '') + (a.type || a.filename || key) + (a.alertDetail ? ' (' + a.alertDetail + ')' : '') });
+      }
+    }
+    snap.heartbeat = { active, listed };
+  } catch (err) {
+    snap.errors.heartbeat_alerts = err.message;
+  }
+  // 2. Routine health
+  try {
+    const rh = await computeRoutineHealth();
+    if (!rh) throw new Error('routine health unavailable');
+    const rows = new Map();
+    for (const a of rh.agents || []) for (const r of a.routines || []) rows.set(flagLedger.routineKey(r.agent, r.job), r);
+    const flagged = (rh.flagged || []).map(r => ({
+      key: flagLedger.routineKey(r.agent, r.job),
+      item: r.agent + ': ' + r.job + ' (' + String(r.outcome || '').replace(/_/g, ' ') + ')',
+    }));
+    snap.routine = { flagged, rows };
+  } catch (err) {
+    snap.errors.routine_health = err.message;
+  }
+  // 3. Task Board stuck
+  try {
+    if (!vaultReader) throw new Error('vault unavailable');
+    const board = await vaultReader.getTaskBoard();
+    if (!board || board.source == null) throw new Error('task board unavailable');
+    flagTaskBoardStuck(board, now);
+    const byId = new Map();
+    for (const column of ['inbox', 'inProgress', 'parked', 'blocked', 'done']) {
+      for (const t of board[column] || []) {
+        if (!t || !t.taskId) continue;
+        const id = String(t.taskId).toUpperCase();
+        if (!byId.has(id) || column === 'done') byId.set(id, { column, task: t });
+      }
+    }
+    const stuck = (board.inProgress || []).filter(t => t && t.isStuck === true && t.taskId).map(t => ({
+      key: String(t.taskId).toUpperCase(),
+      item: t.taskId + (t.title ? ': ' + String(t.title).replace(/\*\*/g, '') : '') + (t.stuckClass ? ' (' + t.stuckClass + ')' : ''),
+    }));
+    snap.tasks = { stuck, byId };
+  } catch (err) {
+    snap.errors.task_board_stuck = err.message;
+  }
+  return snap;
+}
+
+/** For open heartbeat flags not raised now, look up the file (original or HANDLED) to see why. */
+async function heartbeatFileEvidence(db, snap) {
+  const files = new Map();
+  if (!snap.heartbeat || !vaultReader) return files;
+  const open = db.prepare("SELECT item_key FROM flag_ledger WHERE source = 'heartbeat_alerts' AND cleared_at IS NULL").all();
+  const activeKeys = new Set(snap.heartbeat.active.map(f => f.key));
+  const missing = open.map(r => r.item_key).filter(k => !activeKeys.has(k));
+  if (!missing.length) return files;
+  let entries = [];
+  try { entries = await vaultReader.listHeartbeatEntries(); } catch { return files; }
+  for (const key of missing) {
+    const matches = entries.filter(e => flagLedger.heartbeatKey(e.relPath) === key);
+    if (!matches.length) { files.set(key, { exists: false }); continue; }
+    const handled = matches.find(e => e.isHandled);
+    const pick = handled || matches[0];
+    let fm = {};
+    try { fm = parseFmSafe(await vaultReader._readEntry(pick)); } catch {}
+    files.set(key, { exists: true, handled: !!handled, fm });
+  }
+  return files;
+}
+
+async function observeFlagLedger(opts = {}) {
+  const db = flagLedgerHandle();
+  if (!db) return null;
+  const now = Date.now();
+  if (!opts.force && now - flagLedgerLastObserve < 60 * 1000) return null;
+  if (flagLedgerPending) return flagLedgerPending;
+  flagLedgerPending = (async () => {
+    try {
+      const snap = await buildFlagLedgerSnapshot(Date.now());
+      snap.heartbeatFiles = await heartbeatFileEvidence(db, snap);
+      const res = flagLedger.observe(db, snap, Date.now());
+      flagLedgerLastObserve = Date.now();
+      return { result: res, errors: snap.errors };
+    } finally {
+      flagLedgerPending = null;
+    }
+  })();
+  return flagLedgerPending;
+}
+
+function startFlagLedger() {
+  if (!flagLedgerHandle()) return;
+  const tick = () => observeFlagLedger({ force: true }).catch(err => console.warn('[flag-ledger] observe failed: ' + err.message));
+  setTimeout(tick, 20 * 1000).unref();
+  setInterval(tick, FLAG_LEDGER_INTERVAL_MS).unref();
+}
+
+// GET /api/swarm/flag-ledger: per-source 7- and 30-day counts plus recent ledger rows. Read-only.
+app.get('/api/swarm/flag-ledger', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    const db = flagLedgerHandle();
+    if (!db) return res.status(503).json({ error: 'Ledger storage not available' });
+    try { await observeFlagLedger(); } catch (err) { console.warn('[flag-ledger] observe failed: ' + err.message); }
+    const out = flagLedger.summarize(db, Date.now(), { limit: req.query.limit });
+    const role = req.authUser && req.authUser.role;
+    out.canClassify = !demo && (role === 'admin' || role === 'editor');
+    out.demo = !!demo;
+    if (demo) out.note = 'Demo data: this ledger only records flags seen in the sample data while this demo process runs. ' + out.note;
+    res.json(out);
+  } catch (err) {
+    console.error('[flag-ledger] error:', err.message);
+    res.status(500).json({ error: 'Flag ledger could not be read' });
+  }
+});
+
+// POST /api/swarm/flag-ledger/:id/classify { outcome: real|false|unclassified }
+// Session writers only (viewers are refused by the login gate). JSON only, and a
+// cross-site Origin is refused, on top of the SameSite=Lax session cookie.
+app.post('/api/swarm/flag-ledger/:id/classify', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    if (req.authVia !== 'session' || !req.authUser || !['admin', 'editor'].includes(req.authUser.role)) {
+      return res.status(403).json({ error: 'Only a signed-in admin or editor can classify flags' });
+    }
+    if (!req.is('application/json')) return res.status(415).json({ error: 'Send application/json' });
+    const origin = req.headers.origin;
+    if (origin) {
+      let host = null;
+      try { host = new URL(origin).host; } catch {}
+      if (!host || host !== req.headers.host) return res.status(403).json({ error: 'Cross-site request refused' });
+    }
+    if (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(String(req.headers['sec-fetch-site']))) {
+      return res.status(403).json({ error: 'Cross-site request refused' });
+    }
+    const db = flagLedgerHandle();
+    if (!db) return res.status(503).json({ error: 'Ledger storage not available' });
+    const body = req.body || {};
+    const r = flagLedger.classify(db, req.params.id, String(body.outcome || ''), req.authUser.username);
+    if (!r.ok) return res.status(r.status).json({ error: r.error });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[flag-ledger] classify error:', err.message);
+    res.status(500).json({ error: 'Flag could not be classified' });
+  }
+});
+
 app.get('/api/security/swarm-posture', async (req, res) => {
   const { execSync } = require('child_process');
   const HOME = process.env.HOME;
@@ -3372,4 +3554,5 @@ if (require.main === module) {
     console.log(`OverClaw running at http://${bindHost}:${port}`);
   });
 }
+startFlagLedger();
 module.exports = app;
