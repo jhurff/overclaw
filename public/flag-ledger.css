@@ -1,0 +1,46 @@
+/* False-alarm ledger panel (TASK-20261226-009). Theme tokens only, on the card
+ * surface, so the dark default and every light pack keep their own contrast.
+ * Stacked cards and rows, so nothing needs sideways scrolling at 390px. */
+.fl-panel {
+  background: var(--oc-bg-card);
+  color: var(--oc-text);
+  border: 1px solid var(--oc-border);
+  border-radius: var(--oc-radius, 8px);
+  padding: 0.8rem 0.9rem;
+  margin: 0 0 0.9rem;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.fl-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.9rem; }
+.fl-title { font-size: 0.95rem; font-weight: 700; margin: 0; color: var(--oc-text-heading, var(--oc-text)); }
+.fl-lead, .fl-note { font-size: 0.8rem; color: var(--oc-text-muted); margin: 0.4rem 0; overflow-wrap: anywhere; }
+.fl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 0.6rem; margin: 0.5rem 0; }
+.fl-card { border: 1px solid var(--oc-border); border-radius: 4px; padding: 0.5rem 0.6rem; min-width: 0; }
+.fl-card-title { font-size: 0.85rem; font-weight: 700; margin: 0 0 0.3rem; color: var(--oc-text-heading, var(--oc-text)); }
+.fl-win { padding: 0.3rem 0; border-top: 1px solid var(--oc-border); }
+.fl-win-label { font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--oc-text-muted); }
+.fl-counts { display: flex; flex-wrap: wrap; gap: 0.2rem 0.8rem; margin: 0.2rem 0; }
+.fl-count { display: flex; flex-direction: column-reverse; min-width: 2.6rem; }
+.fl-count dt { font-size: 0.68rem; color: var(--oc-text-muted); }
+.fl-count dd { margin: 0; font-size: 1rem; font-weight: 700; color: var(--oc-text); }
+.fl-num { font-variant-numeric: tabular-nums; }
+.fl-rate { font-size: 0.76rem; color: var(--oc-text); overflow-wrap: anywhere; }
+.fl-list { margin-top: 0.5rem; }
+.fl-list summary { cursor: pointer; padding: 0.25rem 0; min-height: 24px; color: var(--oc-text-link, var(--oc-accent-text)); font-size: 0.82rem; }
+.fl-list summary:focus-visible, .fl-btn:focus-visible { outline: 2px solid var(--oc-accent-text); outline-offset: 2px; }
+.fl-rows { list-style: none; margin: 0.2rem 0 0; padding: 0; }
+.fl-row { padding: 0.4rem 0; border-top: 1px solid var(--oc-border); font-size: 0.8rem; color: var(--oc-text); min-width: 0; }
+.fl-row-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.5rem; }
+.fl-row-src { font-weight: 700; }
+.fl-item, .fl-why, .fl-when { overflow-wrap: anywhere; }
+.fl-why, .fl-when { color: var(--oc-text-muted); font-size: 0.76rem; }
+.fl-badge { display: inline-block; font-size: 0.72rem; font-weight: 700; padding: 0 6px; border-radius: 3px; border: 1px solid var(--oc-border-strong, var(--oc-border)); color: var(--oc-text); }
+.fl-actions { margin-top: 0.25rem; }
+.fl-btn {
+  font: inherit; font-size: 0.74rem; margin: 0 0.2rem 0.2rem 0; padding: 0.2rem 0.45rem; min-height: 24px;
+  background: var(--oc-bg-card); color: var(--oc-text); border: 1px solid var(--oc-border-strong, var(--oc-border)); border-radius: 3px; cursor: pointer;
+}
+@media (max-width: 480px) {
+  .fl-panel { padding: 0.6rem; }
+}

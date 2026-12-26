@@ -345,6 +345,7 @@
   <link rel="stylesheet" href="/swarm-reactor.css?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>">
   <link rel="stylesheet" href="/cadence.css?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>">
   <link rel="stylesheet" href="/routine-health.css?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>">
+  <link rel="stylesheet" href="/flag-ledger.css?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>">
 </head>
 <body>
   <%- include('partials/app-header') %>
@@ -380,6 +381,9 @@
       <!-- Job cadence: expected rhythm, last run, next due and state (public/cadence.js) -->
       <!-- Routine health: latest run outcome per routine (public/routine-health.js) -->
       <div id="routine-health-root" data-routine-health=""></div>
+
+      <!-- False-alarm ledger by monitor (public/flag-ledger.js, TASK-20261226-009) -->
+      <div id="flag-ledger-root" data-flag-ledger=""></div>
 
       <div id="cadence-root" data-cadence=""></div>
 
@@ -986,6 +990,7 @@
   <script src="/swarm-reactor.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
   <script src="/cadence.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
   <script src="/routine-health.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
+  <script src="/flag-ledger.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
   <script src="/swarm-feed.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
   <script src="/swarm-timeline.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
 <%- include('partials/chrome-end') %>
