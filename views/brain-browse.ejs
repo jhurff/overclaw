@@ -1166,7 +1166,14 @@
       return safe.replace(new RegExp('(' + pattern + ')', 'ig'), '<mark>$1</mark>');
     }
     function safeSnippet(html) {
-      return String(html || '').replace(/<(?!\/?mark\b)[^>]*>/gi, '');
+      // Keep only exact <mark>/</mark> highlights and escape every other
+      // angle bracket and quote in one pass, so no tag can be reassembled.
+      return String(html || '').split(/(<\/?mark>)/i).map(function (part, i) {
+        if (i % 2 === 1) return part.charAt(1) === '/' ? '</mark>' : '<mark>';
+        return part.replace(/[<>"']|&(?![a-zA-Z]{2,8};|#[0-9]{1,6};|#x[0-9a-fA-F]{1,6};)/g, function (c) {
+          return c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : c === "'" ? '&#39;' : '&amp;';
+        });
+      }).join('');
     }
     function updateClear() {
       const input = document.getElementById('treeFilter');

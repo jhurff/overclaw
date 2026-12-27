@@ -426,7 +426,7 @@
         applyAndRender();
       } catch(e) {
         document.getElementById('agents-tbody').innerHTML =
-          `<tr><td colspan="8" style="color:var(--oc-danger-text);padding:1rem">\u26A0\uFE0F Failed to load: ${e.message}</td></tr>`;
+          `<tr><td colspan="8" style="color:var(--oc-danger-text);padding:1rem">\u26A0\uFE0F Failed to load: ${String(e.message).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';')}</td></tr>`;
       }
     }
     load();
