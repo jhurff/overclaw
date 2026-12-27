@@ -130,8 +130,8 @@ test('streaming with a small disk: a 14 MB folder pushes under a 2 MB file-size 
     const cli = path.join(__dirname, '..', 'scripts', 'overclaw-archive');
     const out = await new Promise((resolve) => {
       // ulimit -f caps the size of any file this process (and tar/zstd) can create; a staged archive would die with SIGXFSZ.
-      const p = spawn('bash', ['-c', 'ulimit -f 2048; exec "$0" "$@"', process.execPath, cli, 'push', src, '--no-gitleaks', '--work-dir', work, '--allow-secrets', 'x', '--allow-reason', 'unused'], {
-        env: { ...process.env, OVERCLAW_URL: e.url, OVERCLAW_AGENT: 'alpha', OVERCLAW_TOKEN_FILE: keyFile, TMPDIR: work },
+      const p = spawn('bash', ['-c', 'ulimit -f 2048; exec "$OC_NODE" "$OC_CLI" "$@"', 'bash', 'push', src, '--no-gitleaks', '--work-dir', work, '--allow-secrets', 'x', '--allow-reason', 'unused'], {
+        env: { ...process.env, OVERCLAW_URL: e.url, OVERCLAW_AGENT: 'alpha', OVERCLAW_TOKEN_FILE: keyFile, TMPDIR: work, OC_NODE: process.execPath, OC_CLI: cli },
       });
       let stdout = ''; let stderr = '';
       p.stdout.on('data', d => { stdout += d; }); p.stderr.on('data', d => { stderr += d; });
@@ -142,8 +142,8 @@ test('streaming with a small disk: a 14 MB folder pushes under a 2 MB file-size 
     assert.equal(out.code, 3, out.stderr);
     assert.ok(digest);
     const out2 = await new Promise((resolve) => {
-      const p = spawn('bash', ['-c', 'ulimit -f 2048; exec "$0" "$@"', process.execPath, cli, 'push', src, '--no-gitleaks', '--work-dir', work, '--allow-secrets', digest[1], '--allow-reason', 'random test data'], {
-        env: { ...process.env, OVERCLAW_URL: e.url, OVERCLAW_AGENT: 'alpha', OVERCLAW_TOKEN_FILE: keyFile, TMPDIR: work },
+      const p = spawn('bash', ['-c', 'ulimit -f 2048; exec "$OC_NODE" "$OC_CLI" "$@"', 'bash', 'push', src, '--no-gitleaks', '--work-dir', work, '--allow-secrets', digest[1], '--allow-reason', 'random test data'], {
+        env: { ...process.env, OVERCLAW_URL: e.url, OVERCLAW_AGENT: 'alpha', OVERCLAW_TOKEN_FILE: keyFile, TMPDIR: work, OC_NODE: process.execPath, OC_CLI: cli },
       });
       let stdout = ''; let stderr = '';
       p.stdout.on('data', d => { stdout += d; }); p.stderr.on('data', d => { stderr += d; });

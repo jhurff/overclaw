@@ -605,7 +605,7 @@
           const machineCls = isRes ? 'al-machine-res' : 'al-machine';
           const typeCls    = isRes ? 'al-type-res'    : 'al-type';
           const dateCls    = isRes ? 'al-date-res'    : 'al-date';
-          const esc = (s) => String(s || '').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+          const esc = (s) => String(s || '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
           const detail = (!isRes && a.alertDetail)
             ? `<span class="al-detail">${esc(a.alertDetail)}</span>`
             : '';

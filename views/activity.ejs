@@ -200,7 +200,7 @@
         lastTs = Date.now();
       } catch(e) {
         document.getElementById('feedBody').innerHTML =
-          `<tr><td colspan="5" class="feed-empty" style="color:var(--oc-danger-text)">\u26A0\uFE0F Failed to load: ${e.message}</td></tr>`;
+          `<tr><td colspan="5" class="feed-empty" style="color:var(--oc-danger-text)">\u26A0\uFE0F Failed to load: ${esc(e.message)}</td></tr>`;
         setLive(false);
       }
     }
@@ -253,7 +253,7 @@
       const prevTopTs = allEvents.length ? (allEvents[0]?.ts || 0) : 0;
       tbody.innerHTML = vis.map((e, i) => {
         const m       = AGENT_META[e.agent] || { emoji:'\uD83E\uDD16', color:'var(--oc-text-muted)', label: e.agent };
-        const typeKey = e.type.replace(/^brain_/, 'brain_');
+        const typeKey = e.type;
         const pillCls = 'ev-pill ev-' + (typeKey in TYPE_LABELS ? typeKey : 'default');
         const label   = TYPE_LABELS[e.type] || e.type.replace(/_/g,' ');
         const isNew   = flashNew && i < 10 && e.ts > prevTopTs;

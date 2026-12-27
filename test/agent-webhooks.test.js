@@ -312,7 +312,7 @@ test('a public https hook still works through the real connector with mocked DNS
   const { port } = server.address();
   try {
     const { w } = hooks({
-      tls: { rejectUnauthorized: false, ca: cert },
+      tls: { ca: cert },
       createConnection: (opts, callback) => {
         // IP check already ran against the public lookup result. Connect to the
         // local server without dialing the public address.
@@ -320,7 +320,6 @@ test('a public https hook still works through the real connector with mocked DNS
           host: '127.0.0.1',
           port,
           servername: 'hooks.example',
-          rejectUnauthorized: false,
           ca: cert,
         }, function onConnect() { if (callback) callback(null, sock); });
         sock.on('error', (err) => { if (callback) callback(err); });
@@ -466,7 +465,7 @@ function makeSelfSignedCert() {
   const keyPath = path.join(dir, 'key.pem');
   const certPath = path.join(dir, 'cert.pem');
   const gen = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-    '-keyout', keyPath, '-out', certPath, '-days', '1', '-subj', '/CN=hooks.example'], { encoding: 'utf8' });
+    '-keyout', keyPath, '-out', certPath, '-days', '1', '-subj', '/CN=hooks.example', '-addext', 'subjectAltName=DNS:hooks.example'], { encoding: 'utf8' });
   if (gen.status !== 0) {
     throw new Error('openssl failed to issue a test certificate: ' + (gen.stderr || gen.stdout || gen.status));
   }

@@ -197,7 +197,7 @@
         applyAndRender();
       } catch(e) {
         document.getElementById('task-tbody').innerHTML =
-          `<tr><td colspan="4" style="color:var(--oc-danger-text);padding:1rem">⚠️ Failed: ${e.message}</td></tr>`;
+          `<tr><td colspan="4" style="color:var(--oc-danger-text);padding:1rem">⚠️ Failed: ${String(e.message).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';')}</td></tr>`;
       }
     }
 

@@ -295,7 +295,7 @@
       const zones = ['localhost','localnet','private_wan','public_wan'];
       el.innerHTML = zones.map(z => {
         const ip  = document.getElementById('net-input-' + z)?.value || '';
-        const url = ip ? `http://${ip}:${PORT}/mcp` : '<em style="color:var(--oc-text-faint)">IP not set</em>';
+        const url = ip ? String(`http://${ip}:${PORT}/mcp`).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';') : '<em style="color:var(--oc-text-faint)">IP not set</em>';
         return `<div style="display:flex;align-items:center;gap:10px;padding:6px 10px;background:var(--oc-bg-card);border-radius:6px;border:1px solid var(--oc-border)">
           ${zoneBadge(z)}
           <span style="color:var(--oc-info-text)">${url}</span>
