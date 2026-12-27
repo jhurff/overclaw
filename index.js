@@ -196,6 +196,15 @@ const auth = createAuth({
 });
 app.get('/healthz', (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ ok: true }); });
 app.use(auth.gate);
+// Per-IP cap for dashboard routes that read files, shell out, or write the vault.
+// Callers that passed the agent key are skipped so agent traffic is never throttled.
+const dashboardRateLimit = require('express-rate-limit').rateLimit({
+  windowMs: 60 * 1000,
+  limit: 120,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  skip: (req) => req.authVia === 'bearer',
+});
 app.get('/login', auth.loginPage);
 app.get('/logout', auth.logout);
 app.post('/logout', auth.logout);
@@ -1310,7 +1319,7 @@ app.post('/api/resolve', async (req, res) => {
 });
 
 // POST /api/resolve/close — directly mark an alert as HANDLED (issue fixed at source)
-app.post('/api/resolve/close', async (req, res) => {
+app.post('/api/resolve/close', dashboardRateLimit, async (req, res) => {
   if (!vaultReader) return vaultUnavailable(res);
   const { alertPath, note } = req.body || {};
   if (!alertPath) return res.status(400).json({ error: 'alertPath required' });
@@ -1578,7 +1587,7 @@ app.post('/api/vault/task', async (req, res) => {
 
 
 // NEW API endpoint to get Model Configuration for a specific agent
-app.get('/api/agent-model-settings/:agentId', async (req, res) => {
+app.get('/api/agent-model-settings/:agentId', dashboardRateLimit, async (req, res) => {
   const { agentId } = req.params;
 
   const openclawConfigPath = path.join(process.env.HOME, '.openclaw', 'openclaw.json');
@@ -1616,7 +1625,7 @@ app.get('/api/agent-model-settings/:agentId', async (req, res) => {
 });
 
 // NEW API endpoint to get OverClaw version and upgrade history
-app.get('/api/overclaw-versions', async (req, res) => {
+app.get('/api/overclaw-versions', dashboardRateLimit, async (req, res) => {
   const overclawProjectPath = __dirname; // Dynamically get the current script's directory
   const packageJsonPath = path.join(overclawProjectPath, 'package.json');
 
@@ -1945,7 +1954,7 @@ app.post('/api/vault/task-board/assign', async (req, res) => {
     if (!status.available) return vaultUnavailable(res, status.error);
     const raw = await readCoordDoc(TASK_BOARD_DOC);
     let taskTitle = taskId;
-    const tm = raw.match(new RegExp('\\|[^|]*' + taskId.replace(/-/g,'\\-') + '[^|]*\\|\\s*([^|]+)\\|'));
+    const tm = raw.match(new RegExp('\\|[^|]*' + taskId.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&') + '[^|]*\\|\\s*([^|]+)\\|'));
     if (tm) taskTitle = tm[1].replace(/\*+/g,'').trim().slice(0, 80);
     const cls = await loadTaskClassification(taskId, taskTitle);
     if (cls.type === 'standing') {
@@ -2047,7 +2056,7 @@ app.get('/api/heartbeat-history', async (req, res) => {
 // The /security page (portfolio view) and /security/vault (this scan) are in lib/securityRoutes.js.
 
 // GET /api/security/summary
-app.get('/api/security/summary', async (req, res) => {
+app.get('/api/security/summary', dashboardRateLimit, async (req, res) => {
   const fpCfg = instanceConfig.readInstanceConfig().securityFalsePositives || {};
   const KNOWN_FP_RULES   = new Set(fpCfg.rules || []);
   const KNOWN_FP_SECRETS = new Set(fpCfg.secrets || []);
@@ -2142,7 +2151,7 @@ app.get('/api/security/summary', async (req, res) => {
 });
 
 // POST /api/security/scan — trigger a fresh gitleaks scan (~5s)
-app.post('/api/security/scan', async (req, res) => {
+app.post('/api/security/scan', dashboardRateLimit, async (req, res) => {
   const gitleaksBin = path.join(process.env.HOME, '.local', 'bin', 'gitleaks');
   try { await fs.access(gitleaksBin); } catch {
     return res.status(503).json({ error: 'gitleaks binary not found', hint: gitleaksBin });
@@ -2824,7 +2833,7 @@ app.get('/api/gap/atlas', async (req, res) => {
   }
 });
 
-app.post('/api/gap/record', async (req, res) => {
+app.post('/api/gap/record', dashboardRateLimit, async (req, res) => {
   const { region, agent, taskId, title, note } = req.body || {};
   if (!region || !title) {
     return res.status(400).json({ ok: false, error: 'region and title are required' });
