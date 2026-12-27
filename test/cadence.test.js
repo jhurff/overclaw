@@ -194,7 +194,7 @@ test('slimCadencePayload drops evidence and keeps the thin job row', () => {
   const slim = cadence.slimCadencePayload(full);
   assert.equal(slim.detail, false);
   const j = jobOf(slim, 'alpha', 'nightly-sync');
-  assert.deepEqual(Object.keys(j).sort(), ['expectedCadence', 'job', 'lastRun', 'lateByMs', 'nextDue', 'reason', 'state']);
+  assert.deepEqual(Object.keys(j).sort(), ['expectedCadence', 'job', 'lastRun', 'lateByMs', 'learnedSchedule', 'nextDue', 'reason', 'state']);
   assert.equal(j.state, 'late');
   assert.equal(j.lastRun.et, jFull.lastRun.et);
   assert.equal(j.evidence, undefined);
@@ -720,7 +720,7 @@ test('GET /api/swarm/cadence is login gated, read-only and reports the seeded jo
     assert.equal(job('alpha', '3 ways').state, 'on_time');
     assert.equal(job('alpha', 'ghost routine'), undefined);
     // Default diet: slim job rows, no evidence / pauseSource.
-    assert.deepEqual(Object.keys(job('alpha', 'nightly sync')).sort(), ['expectedCadence', 'job', 'lastRun', 'lateByMs', 'nextDue', 'reason', 'state']);
+    assert.deepEqual(Object.keys(job('alpha', 'nightly sync')).sort(), ['expectedCadence', 'job', 'lastRun', 'lateByMs', 'learnedSchedule', 'nextDue', 'reason', 'state']);
     assert.equal(job('alpha', 'nightly sync').evidence, undefined);
     assert.equal(job('alpha', 'quiet report').pauseSource, undefined);
     assert.equal(by('bravo').state, 'on_demand');

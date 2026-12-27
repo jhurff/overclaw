@@ -55,3 +55,4 @@
   .cd-table td[data-label]::before { content: attr(data-label) ': '; color: var(--oc-text-muted); font-weight: 600; }
   .cd-why { padding-bottom: 0.4rem; }
 }
+.cd-learned { display: block; font-weight: 400; font-size: 0.75rem; color: var(--oc-text-muted); overflow-wrap: anywhere; }

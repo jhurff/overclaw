@@ -105,6 +105,7 @@
       var th = el('th', 'rh-job', r.job);
       th.scope = 'row';
       th.setAttribute('data-label', 'Routine');
+      if (r.learnedSchedule) th.appendChild(el('div', 'rh-learned', 'Learned schedule: ' + r.learnedSchedule));
       tr.appendChild(th);
       var o = el('td');
       o.setAttribute('data-label', 'Latest outcome');

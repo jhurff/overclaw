@@ -67,6 +67,9 @@
       var c = el('td', null, j.expectedCadence || (j.state === 'learning' ? 'not enough runs yet' : '\u2014'));
       c.setAttribute('data-label', 'Expected cadence');
       if (j.cadenceSource === 'standing') c.title = 'From a Task Board standing row';
+      if (j.learnedSchedule && j.learnedSchedule !== j.expectedCadence) {
+        c.appendChild(el('div', 'cd-learned', 'Learned schedule: ' + j.learnedSchedule));
+      }
       tr.appendChild(c);
       var l = el('td', null, j.lastRun ? j.lastRun.et : '\u2014'); l.setAttribute('data-label', 'Last run (ET)'); tr.appendChild(l);
       var n = el('td', null, j.nextDue ? j.nextDue.et : '\u2014'); n.setAttribute('data-label', 'Next due (ET)'); tr.appendChild(n);
