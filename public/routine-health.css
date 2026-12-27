@@ -57,3 +57,4 @@
   .rh-why { padding-bottom: 0.4rem; }
   .rh-scroll { overflow-x: visible; }
 }
+.rh-learned { display: block; font-weight: 400; font-size: 0.75rem; color: var(--oc-text-muted); overflow-wrap: anywhere; }
