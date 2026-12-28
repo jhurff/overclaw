@@ -1,0 +1,51 @@
+# LiteLLM proxy config for the local-only pilot (free OSS features only).
+# Secrets are referenced from the environment (litellm.env), never written here.
+
+model_list:
+  - model_name: gpt-4o-mini
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
+  - model_name: claude-haiku
+    litellm_params:
+      model: anthropic/claude-haiku-4-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+  - model_name: gemini-flash
+    litellm_params:
+      model: gemini/gemini-2.5-flash
+      api_key: os.environ/GEMINI_API_KEY
+  # Local alias used by workers; falls back down the chain below on provider errors.
+  - model_name: local-default
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
+
+litellm_settings:
+  # Spend logs stay on (needed for budgets and the daily export) but never store prompts or responses.
+  turn_off_message_logging: true
+  drop_params: true
+  request_timeout: 120
+  num_retries: 1
+  telemetry: false
+  # No callbacks that ship prompts or spend off-host (no langfuse, s3, slack, prometheus push, etc.).
+
+router_settings:
+  routing_strategy: simple-shuffle
+  num_retries: 1
+  # Fallback chain example: local-default -> claude-haiku -> gemini-flash.
+  fallbacks:
+    - local-default: ["claude-haiku", "gemini-flash"]
+    - gpt-4o-mini: ["claude-haiku"]
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  # Turn off the UI_USERNAME / UI_PASSWORD / master-key login path on the Admin UI.
+  disable_env_credential_login: true
+  store_prompts_in_spend_logs: false
+  redact_tokens_in_spend_logs: true
+  # Keep spend logs for 90 days.
+  maximum_spend_logs_retention_period: "90d"
+  # Models come from this file only (STORE_MODEL_IN_DB=false).
+  store_model_in_db: false
+  # No pass-through endpoints and no MCP gateway are configured; do not add them
+  # without Brad's review.
