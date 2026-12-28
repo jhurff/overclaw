@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the Lex Brain dispatcher every 15 minutes (user variant, lex-runner only)
+
+[Timer]
+OnCalendar=*:00/15
+OnCalendar=*-*-* 03:00:00
+OnCalendar=*-*-* 12:00:00
+Persistent=true
+AccuracySec=1min
+Unit=lex-dispatcher-user.service
+
+[Install]
+WantedBy=default.target

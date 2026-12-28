@@ -1,0 +1,30 @@
+{
+  "_comment": "Explicit allowlist of repos the Lex dispatcher may touch. Only repos listed here are eligible. checks/setup are argv lists run inside the task worktree (never through a shell) under an env -i allowlist. D-027: BrightMove repos that are read-only for agents are dropped even if listed; the six D-027 write-allowed BrightMove repos are dropped unless \"d027_reviewed\": true is set after Luther/Brad review. Default pilot allowlist is non-BrightMove only.",
+  "repos": {
+    "jhurff/overclaw": {
+      "base": "main",
+      "setup": [],
+      "checks": [
+        [
+          "npm",
+          "test"
+        ]
+      ]
+    },
+    "GetPracticalTech/see-platform": {
+      "base": "main",
+      "setup": [],
+      "checks": []
+    },
+    "Here2Fish/here2fish": {
+      "base": "develop",
+      "setup": [],
+      "checks": []
+    },
+    "Here2Fish/bluejobboard": {
+      "base": "main",
+      "setup": [],
+      "checks": []
+    }
+  }
+}
