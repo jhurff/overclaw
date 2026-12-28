@@ -23,3 +23,8 @@ build/
 *.db
 runlogs-*.json
 config/archive.json
+__pycache__/
+*.pyc
+ops/litellm/.env
+ops/litellm/litellm.env
+*.sql.gz

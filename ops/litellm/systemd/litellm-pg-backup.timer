@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily LiteLLM Postgres backup timer
+
+[Timer]
+# 02:30 America/New_York, inside the 01:00-05:00 ET patch window and before the spend export.
+OnCalendar=*-*-* 02:30:00 America/New_York
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

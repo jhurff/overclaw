@@ -1,0 +1,97 @@
+# Local-only LiteLLM pilot for H2FClanker2.
+#
+# Peter's live headroom check came back CLEAR on 2026-12-27 21:40 ET (memory caps
+# below are his). Brad gave a CONDITIONAL SIGN-OFF to install on 2026-12-27; he
+# reviews the rendered compose + redacted config with Peter before first start.
+# Nothing here is installed by merging this PR.
+#
+# Images are pinned by immutable index digest (multi-arch). Verified 2026-12-27
+# against the GHCR / Docker Hub registry v2 API; see README.md.
+#   ghcr.io/berriai/litellm:v1.115.1  (release v1.115.1, published 2026-12-24 21:10 ET;
+#                                    cosign-verified by Brad)
+#   postgres:18.7-alpine3.25          (Brad's reviewed Postgres pin)
+# Denylist (never run): LiteLLM 1.82.7, 1.82.8 (PyPI compromise 2026-03-24),
+# v1.107.0 (PyPI/GHCR/Docker Hub compromise 2026-10-21). Never use :latest,
+# :main-latest or :main-stable.
+
+name: litellm-pilot
+
+services:
+  litellm:
+    image: ghcr.io/berriai/litellm@sha256:77a5829661ef3bcf03ba661ce9e59668ceaab6e1d1dc6dc52b14811209c43110
+    container_name: litellm-pilot
+    restart: unless-stopped
+    # Image already runs as non-root UID/GID 65532 (verified from the image config).
+    user: "65532:65532"
+    mem_limit: 1536m
+    pids_limit: 512
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Loopback only. Docker-published ports bypass UFW, so never 0.0.0.0.
+    ports:
+      - "127.0.0.1:4000:4000"
+    env_file:
+      # Kept outside the git checkout; chmod 600, owned by jhurff.
+      - ${LITELLM_ENV_FILE:-/etc/overclaw/litellm/litellm.env}
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-litellm}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-litellm}
+      NO_DOCS: "True"
+      NO_OPENAPI: "True"
+      DISABLE_ADMIN_UI: "True"
+      DISABLE_SPEND_LOGS: "false"
+      STORE_MODEL_IN_DB: "false"
+      # DOCS_URL, OPENAPI_URL, SWAGGER_URL and LITELLM_ENABLE_MCP_STDIO must stay unset.
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+    command: ["--config", "/app/config.yaml", "--port", "4000", "--num_workers", "1"]
+    networks:
+      - db_internal
+      - egress
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  postgres:
+    image: postgres:18.7-alpine3.25@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    container_name: litellm-postgres
+    restart: unless-stopped
+    mem_limit: 512m
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-litellm}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in the chmod 600 env file}
+      POSTGRES_DB: ${POSTGRES_DB:-litellm}
+    volumes:
+      - litellm_pgdata:/var/lib/postgresql  # PG 18+ declares VOLUME /var/lib/postgresql (PGDATA=/var/lib/postgresql/18/docker)
+    # No host ports. Reachable only by litellm on the internal network.
+    networks:
+      - db_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+networks:
+  # Postgres lives only here: internal networks have no route off the host.
+  db_internal:
+    internal: true
+  # LiteLLM also joins this bridge so it can reach providers and publish 127.0.0.1:4000.
+  egress:
+    driver: bridge
+
+volumes:
+  litellm_pgdata:

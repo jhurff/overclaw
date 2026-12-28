@@ -1,0 +1,21 @@
+[Unit]
+Description=OverClaw provider spend pull (Siggy, SEE, local workers) into Brain Spend snapshots
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Brad condition (Track 1 #6): the spend pull uses its OWN chmod 600 env file holding only
+# read-only usage/billing keys + the Brain token. It must be owned by the spend job's user
+# and NOT readable by the Lex dispatcher user (lex-runner). Keep it out of any git checkout.
+# Verify after install: stat -c '%a %U %G' %h/.config/overclaw/spend-pull.env  -> 600 <spend user>
+#                       sudo -u lex-runner cat %h/.config/overclaw/spend-pull.env  -> permission denied
+EnvironmentFile=%h/.config/overclaw/spend-pull.env
+WorkingDirectory=%h/overclaw/ops/spend-pull
+# Scheduled runs merge into the day's snapshot; manual runs without --write are dry runs.
+ExecStart=/usr/bin/python3 %h/overclaw/ops/spend-pull/pull_provider_spend.py --write
+Nice=10
+TimeoutStartSec=10min
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077

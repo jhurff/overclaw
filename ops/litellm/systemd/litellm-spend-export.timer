@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily LiteLLM spend export timer
+
+[Timer]
+# 05:25 America/New_York, after Gunny's snapshot (~4:00-4:30 AM ET) and the provider spend pull (05:15).
+OnCalendar=*-*-* 05:25:00 America/New_York
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Daily LiteLLM pilot spend export into OverClaw Brain Spend snapshot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# chmod 600, owned by the service user; holds LITELLM_MASTER_KEY and the Brain token.
+EnvironmentFile=%h/.config/overclaw/litellm-export.env
+ExecStart=/usr/bin/python3 %h/overclaw/ops/litellm/export_spend.py --write
+Nice=10
+TimeoutStartSec=10min
+NoNewPrivileges=true
+PrivateTmp=true

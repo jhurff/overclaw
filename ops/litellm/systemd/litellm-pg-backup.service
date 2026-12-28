@@ -1,0 +1,14 @@
+[Unit]
+Description=Daily pg_dump of the local LiteLLM Postgres (chmod 700 backup dir)
+After=network.target
+
+[Service]
+Type=oneshot
+Environment=COMPOSE_ENV_FILE=/etc/overclaw/litellm/.env
+Environment=BACKUP_DIR=%h/.local/share/overclaw/litellm-backups
+Environment=RETENTION_DAYS=14
+ExecStart=/usr/bin/env bash %h/overclaw/ops/litellm/backup_postgres.sh
+Nice=10
+TimeoutStartSec=30min
+NoNewPrivileges=true
+UMask=0077

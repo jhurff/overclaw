@@ -1,0 +1,23 @@
+{
+  "_comment": "Map provider billing identifiers to logical projects. Fill in real ids before --write. OpenAI: project_id (proj_...) or api_key_id (key_...). Anthropic: workspace_id (wrkspc_...); the default workspace reports workspace_id null, so give it its own workspace to attribute it. xAI: api key label/id as returned in groupLabels. manual_providers lists providers this project uses that have no billing API (gemini, perplexity, neon_ai_gateway); they are noted on the stream, never estimated.",
+  "projects": {
+    "siggy": {
+      "openai": [],
+      "anthropic": [],
+      "xai": [],
+      "manual_providers": ["gemini", "perplexity"]
+    },
+    "see": {
+      "openai": [],
+      "anthropic": [],
+      "xai": [],
+      "manual_providers": ["neon_ai_gateway"]
+    },
+    "local-workers": {
+      "openai": [],
+      "anthropic": [],
+      "xai": [],
+      "manual_providers": []
+    }
+  }
+}
