@@ -1,0 +1,31 @@
+[Unit]
+Description=Lex Brain dispatcher (OverClaw Brain task queue runner for Lex)
+Documentation=file:///opt/lex-dispatcher/ops/lex-dispatcher/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Brad guardrail: run as a dedicated unprivileged user, NOT jhurff and NOT root.
+# This is a system unit so User=/Group= pin the identity. Install with:
+#   sudo cp lex-dispatcher.service lex-dispatcher.timer /etc/systemd/system/
+User=lex-runner
+Group=lex-runner
+# Dry-run by default: read-only, claims nothing, writes a local log only.
+# Live branch-push stays closed until Brad reviews dry-run logs (see README).
+Environment=DRY_RUN=1
+Environment=LEX_CLI=claude
+Environment=HOME=/var/lib/lex-runner
+Environment=LEX_STATE_DIR=/var/lib/lex-runner/state
+# chmod 600, owned by lex-runner. Holds the separate Brain token (X-Agent-Name: lex)
+# and, for live mode only, the dedicated fine-grained LEX_GITHUB_TOKEN.
+EnvironmentFile=/etc/lex-dispatcher/env
+WorkingDirectory=/opt/lex-dispatcher/ops/lex-dispatcher
+ExecStart=/usr/bin/python3 /opt/lex-dispatcher/ops/lex-dispatcher/lex_dispatcher.py --dry-run
+TimeoutStartSec=70min
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/lex-runner

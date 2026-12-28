@@ -1,0 +1,17 @@
+[Unit]
+Description=Lex Brain dispatcher (systemd --user variant; run ONLY as the dedicated lex-runner user)
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Brad guardrail: enable this user unit only inside the dedicated unprivileged
+# lex-runner account (loginctl enable-linger lex-runner), never as jhurff or root.
+Environment=DRY_RUN=1
+Environment=LEX_CLI=claude
+EnvironmentFile=%h/.config/lex-dispatcher/env
+WorkingDirectory=%h/lex-dispatcher/ops/lex-dispatcher
+ExecStart=/usr/bin/python3 %h/lex-dispatcher/ops/lex-dispatcher/lex_dispatcher.py --dry-run
+TimeoutStartSec=70min
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
