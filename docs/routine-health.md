@@ -27,7 +27,7 @@ File: `03 - Agents/Coordination/Routine Pauses.md`
 | Gunny | old digest | Ended | 2026-12-01 | Retired on purpose |
 ```
 
-`Job` is the heartbeat slug; spaces and hyphens are the same name. `Paused` and `Ended` are never flagged `no_heartbeat`. A failed or blocked last run from before the stop is also cleared, and the ledger records that clear as false. `Resumed` keeps the existing one-interval grace. Existing pause rows keep working.
+`Job` is the heartbeat slug; spaces and hyphens are the same name. `Paused` and `Ended` are never flagged `no_heartbeat`. A date-only `Since` on the same day as a failed or blocked run still clears that flag. The ledger leaves the cleared outcome unclassified unless an explicit classification exists, because a real failure can be why the routine was paused. `Resumed` keeps the existing one-interval grace. Existing pause rows keep working.
 
 ## Quiet stop
 
@@ -43,7 +43,7 @@ The bound is finite: hours or days, at least 1 hour and at most 14 days (`36h`, 
 
 ## Flag ledger classification
 
-Cleared ledger rows can be marked `real` or `false` with a reason.
+Ledger rows can be marked `real` or `false` with a reason, including while the flag is still open.
 
 Agents write `03 - Agents/Coordination/Flag Ledger.md` (Brain write with the existing API key and `X-Agent-Name`):
 
@@ -53,6 +53,6 @@ Agents write `03 - Agents/Coordination/Flag Ledger.md` (Brain write with the exi
 | 12 | false | Alias of lex-handoff-lander; the routine ran | Luther |
 ```
 
-`Id` is the ledger row id from `GET /api/swarm/flag-ledger`. Outcome must be `real` or `false`. A missing reason is ignored. Only cleared rows change. A signed-in editor classification is kept.
+`Id` is the ledger row id from `GET /api/swarm/flag-ledger`. Outcome must be `real` or `false`. A missing reason is ignored. An open flag stays open: the classification records the outcome and reason without hiding or clearing the flag. The classification is kept after the flag later clears, and it wins over any automatic outcome. A signed-in editor classification is kept.
 
 Signed-in admins and editors can also `POST /api/swarm/flag-ledger/:id/classify` with JSON `{ "outcome": "real"|"false"|"unclassified", "reason": "..." }`. That route stays session-only. The agent key cannot classify through it.

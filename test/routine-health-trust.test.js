@@ -223,6 +223,68 @@ test('a truly silent active routine still flags', () => {
   assert.equal(out.flagged.length, 1);
 });
 
+test('pause clears a same-day failed flag and the ledger leaves it unclassified', () => {
+  const failDay = et(2026, 12, 28, 15, 0);
+  const failed = series('gunny', 'sign-in-check', daily(failDay, 5), fm({ status: 'blocked-auth' }));
+  const pauses = [
+    '| Agent | Job | State | Since (ET) | Reason |',
+    '| --- | --- | --- | --- | --- |',
+    '| Gunny | sign in check | Paused | 2026-12-28 | Sign-in expired |',
+  ].join('\n');
+  const parsed = cadence.parseRoutinePauses(pauses, NOW);
+  assert.equal(parsed[0].atMs, et(2026, 12, 28, 0, 0));
+  const { health: out } = health({
+    registry: [reg('gunny')], heartbeats: failed.heartbeats, contents: failed.contents, now: NOW, routinePausesText: pauses,
+  });
+  const r = row(out, 'gunny', 'sign-in-check');
+  assert.equal(r.outcome, 'paused');
+  assert.equal(r.flagged, false, 'a date-only Since on the failure day still clears the flag');
+  const verdict = L.routineClearOutcome(r);
+  assert.equal(verdict.cleared, true);
+  assert.equal(verdict.outcome, 'unclassified');
+  assert.notEqual(verdict.outcome, 'false');
+});
+
+test('Brain classification with a reason applies to an open flag and survives the later clear', () => {
+  const db = new Database(':memory:');
+  L.ensureSchema(db);
+  const t0 = Date.UTC(2026, 11, 29, 15, 0, 0);
+  L.observe(db, {
+    heartbeat: { active: [], listed: new Map() },
+    heartbeatFiles: new Map(),
+    routine: { flagged: [{ key: 'gunny::sign in check', item: 'gunny: sign in check (failed)' }], rows: new Map([['gunny::sign in check', { flagged: true }]]) },
+    tasks: { stuck: [], byId: new Map() },
+    errors: {},
+  }, t0);
+  const open = db.prepare('SELECT * FROM flag_ledger').get();
+  assert.equal(open.cleared_at, null);
+  const applied = L.applyBrainClassifications(db, [{ id: open.id, outcome: 'real', reason: 'Expired sign-in; owner had to reauth', by: 'Gunny' }], t0 + 1);
+  assert.equal(applied.applied, 1);
+  const still = db.prepare('SELECT * FROM flag_ledger WHERE id = ?').get(open.id);
+  assert.equal(still.cleared_at, null, 'classification does not clear the flag');
+  assert.equal(still.outcome, 'real');
+  assert.match(still.outcome_reason, /Expired sign-in/);
+  const shown = L.summarize(db, t0 + 2).ledger.find(r => r.id === open.id);
+  assert.equal(shown.outcome, 'real');
+  assert.equal(shown.open, true);
+  assert.equal(shown.clearedAt, null);
+  assert.match(shown.outcomeReason, /Expired sign-in/);
+
+  L.observe(db, {
+    heartbeat: { active: [], listed: new Map() },
+    heartbeatFiles: new Map(),
+    routine: { flagged: [], rows: new Map([['gunny::sign in check', { flagged: false, outcome: 'paused' }]]) },
+    tasks: { stuck: [], byId: new Map() },
+    errors: {},
+  }, t0 + 60000);
+  const cleared = db.prepare('SELECT * FROM flag_ledger WHERE id = ?').get(open.id);
+  assert.ok(cleared.cleared_at);
+  assert.equal(cleared.outcome, 'real', 'explicit classification wins over the automatic pause clear');
+  assert.match(cleared.outcome_reason, /Expired sign-in/);
+  assert.equal(cleared.outcome_by, 'Gunny');
+  db.close();
+});
+
 test('Brain flag classifications require id, real|false, and a reason', () => {
   const text = [
     '| Id | Outcome | Reason | By |',

@@ -92,7 +92,7 @@
         top.appendChild(el('span', 'fl-row-src', r.sourceLabel || r.source));
         li.appendChild(top);
         li.appendChild(el('div', 'fl-item', r.item));
-        li.appendChild(el('div', 'fl-when', 'First seen ' + when(r.firstSeenAt) + ' · Cleared ' + (r.clearedAt ? when(r.clearedAt) : '—')));
+        li.appendChild(el('div', 'fl-when', 'First seen ' + when(r.firstSeenAt) + ' · Cleared ' + (r.clearedAt ? when(r.clearedAt) : '—') + (!r.clearedAt && r.outcome !== 'open' ? ' · still open' : '')));
         if (r.outcomeReason) li.appendChild(el('div', 'fl-why', r.outcomeReason));
         if (d.canClassify && r.clearedAt) {
           var td = el('div', 'fl-actions');

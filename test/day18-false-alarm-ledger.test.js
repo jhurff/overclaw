@@ -116,8 +116,8 @@ test('routine health outcomes', () => {
   assert.equal(L.routineClearOutcome({ flagged: false, continuedAs: 'brief v2' }).outcome, 'false');
   assert.equal(L.routineClearOutcome({ flagged: false, outcome: 'ok' }).outcome, 'false');
   assert.equal(L.routineClearOutcome({ flagged: false, outcome: 'failed', cleared: true }).outcome, 'unclassified');
-  assert.equal(L.routineClearOutcome({ flagged: false, outcome: 'paused' }).outcome, 'false');
-  assert.equal(L.routineClearOutcome({ flagged: false, outcome: 'ended' }).outcome, 'false');
+  assert.equal(L.routineClearOutcome({ flagged: false, outcome: 'paused' }).outcome, 'unclassified');
+  assert.equal(L.routineClearOutcome({ flagged: false, outcome: 'ended' }).outcome, 'unclassified');
   assert.equal(L.routineClearOutcome({ flagged: false, aliasMerged: true, job: 'lex handoff lander' }).outcome, 'false');
   assert.equal(L.routineClearOutcome(null).outcome, 'unclassified');
   assert.equal(L.routineClearOutcome({ flagged: true }).cleared, false);
