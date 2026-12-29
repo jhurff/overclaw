@@ -80,7 +80,7 @@ test('daily to weekdays-only change is detected and not late on Saturday or Sund
       assert.match(j.nextDue.et, /^Mon Dec 28 /, job + ' next due ' + j.nextDue.et);
       assert.match(j.learnedSchedule, /^weekdays, about 8:\d\d AM ET \(moved from daily to weekdays only after Sun Dec 20 ET\)$/, j.learnedSchedule);
       assert.equal(out.summary.flagged, 0);
-      const slim = cadence.slimCadencePayload(out);
+      const slim = cadence.expandCadencePayload(cadence.slimCadencePayload(out));
       assert.equal(slim.agents[0].jobs.find(x => x.job === job).learnedSchedule, j.learnedSchedule);
     }
     const h = health(runs('alpha', job, times), SUN);

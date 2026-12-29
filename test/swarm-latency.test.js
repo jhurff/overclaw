@@ -131,15 +131,35 @@ async function boot() {
 test('monitor cache shares one compute and expires by stamp or ttl', async () => {
   let stamp = 'a';
   let computes = 0;
-  const cache = createSwarmMonitorCache({ ttlMs: 40, getStamp: () => stamp });
-  const compute = async () => { computes += 1; await new Promise(r => setTimeout(r, 20)); return { n: computes }; };
+  const cache = createSwarmMonitorCache({ ttlMs: 40, maxStaleMs: 200, getStamp: () => stamp });
+  const compute = async () => { computes += 1; await new Promise(r => setTimeout(r, 30)); return { n: computes }; };
   const [a, b] = await Promise.all([cache.get(compute), cache.get(compute)]);
   assert.equal(a.n, 1);
   assert.equal(b.n, 1);
   assert.equal(computes, 1);
   stamp = 'b';
-  const c = await cache.get(compute);
-  assert.equal(c.n, 2);
+  const t0 = Date.now();
+  const stale = await cache.get(compute);
+  assert.equal(stale.n, 1, 'stamp change serves the previous snapshot');
+  assert.ok(Date.now() - t0 < 25, 'stale serve does not wait for rebuild');
+  await waitFor(async () => cache.peek() && cache.peek().n === 2, 1000, 'background rebuild');
+  const fresh = await cache.get(compute);
+  assert.equal(fresh.n, 2);
+});
+
+test('monitor stamp ignores Brain paths the swarm monitor does not read', () => {
+  const { isMonitorPath } = require('../lib/swarmMonitorCache');
+  assert.equal(isMonitorPath('08 - QA-and-Monitoring/Heartbeats/Pool/alpha/x.md'), true);
+  assert.equal(isMonitorPath('03 - Agents/Coordination/Task Board.md'), true);
+  assert.equal(isMonitorPath('02 - Projects/Notes.md'), false);
+});
+
+test('gzip;q=0 is a refusal and does not select gzip', () => {
+  assert.equal(monitorHttp.pickEncoding('gzip;q=0'), null);
+  assert.equal(monitorHttp.pickEncoding('gzip;q=0, br;q=0'), null);
+  assert.equal(monitorHttp.pickEncoding('gzip;q=0, br'), 'br');
+  assert.equal(monitorHttp.pickEncoding('gzip'), 'gzip');
+  assert.equal(monitorHttp.pickEncoding('br, gzip'), 'br');
 });
 
 test('latency alert stays off until p95 is over budget for 3 checks', () => {
@@ -189,6 +209,10 @@ test('swarm monitor APIs: auth, cache headers, etag, compression, payloads, timi
       assert.equal(gz.headers['content-encoding'], 'gzip');
       const gzBody = zlib.gunzipSync(gz.body);
       assert.ok(gzBody.length > 20);
+
+      const refused = await rawGet(srv.base + p, { cookie: srv.cookie, 'accept-encoding': 'gzip;q=0' });
+      assert.equal(refused.headers['content-encoding'], undefined);
+      assert.ok(refused.body.length > 20);
 
       const br = await rawGet(srv.base + p, { cookie: srv.cookie, 'accept-encoding': 'br' });
       assert.equal(br.headers['content-encoding'], 'br');
@@ -254,12 +278,24 @@ test('swarm monitor APIs: auth, cache headers, etag, compression, payloads, timi
       body: JSON.stringify({ content: '---\njob: nightly-sync\nagent: alpha\nstatus: success\ntimestamp: ' + new Date(now).toISOString() + '\n---\n\nok\n' }),
     });
     assert.equal(put.status, 200, await put.text());
-    const after = await (await fetch(srv.base + '/api/swarm/routine-health', { headers: srv.H })).json();
-    const alpha = (after.agents || []).find(a => String(a.name).toLowerCase() === 'alpha');
-    assert.ok(alpha, 'alpha present after write');
-    const afterRun = ((alpha.routines || []).find(r => r.job === 'nightly sync') || {}).lastRunET;
+    const unused = await fetch(srv.base + '/api/brain/doc?path=' + encodeURIComponent('02 - Projects/Unused latency note.md'), {
+      method: 'PUT',
+      headers: { cookie: srv.cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ content: '# unused\n' }),
+    });
+    assert.equal(unused.status, 200, await unused.text());
+    let afterRun = beforeRun;
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline) {
+      const after = await (await fetch(srv.base + '/api/swarm/routine-health', { headers: srv.H })).json();
+      const alpha = (after.agents || []).find(a => String(a.name).toLowerCase() === 'alpha');
+      assert.ok(alpha, 'alpha present after write');
+      afterRun = ((alpha.routines || []).find(r => r.job === 'nightly sync') || {}).lastRunET;
+      if (afterRun && afterRun !== beforeRun) break;
+      await new Promise(r => setTimeout(r, 150));
+    }
     assert.ok(afterRun, 'nightly sync still listed');
-    assert.notEqual(afterRun, beforeRun, 'new heartbeat shows in routine-health');
+    assert.notEqual(afterRun, beforeRun, 'new heartbeat shows in routine-health within 60 s');
 
     const html = await (await fetch(srv.base + '/swarm', { headers: { cookie: srv.cookie } })).text();
     assert.match(html, /data-swarm-latency=/);
