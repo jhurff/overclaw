@@ -242,7 +242,7 @@ test('GET /api/swarm/routine-health: auth, shape, slim payload, latency, no leak
     assert.match(res.headers.get('cache-control') || '', /no-store/);
     const body = await res.text();
     const data = JSON.parse(body);
-    assert.deepEqual(Object.keys(data.summary).sort(), ['cleared', 'failed', 'flagged', 'no_heartbeat', 'ok', 'paused', 'routines', 'skipped', 'stuck']);
+    assert.deepEqual(Object.keys(data.summary).sort(), ['cleared', 'ended', 'failed', 'flagged', 'no_heartbeat', 'ok', 'paused', 'routines', 'skipped', 'stuck']);
     const alpha = data.agents.find(a => a.name === 'alpha');
     assert.ok(alpha, JSON.stringify(data).slice(0, 800));
     const feed = alpha.routines.find(r => r.job === 'feed check');
