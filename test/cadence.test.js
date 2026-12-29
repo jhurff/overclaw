@@ -194,11 +194,14 @@ test('slimCadencePayload drops evidence and keeps the thin job row', () => {
   const slim = cadence.slimCadencePayload(full);
   assert.equal(slim.detail, false);
   const j = jobOf(slim, 'alpha', 'nightly-sync');
-  assert.deepEqual(Object.keys(j).sort(), ['expectedCadence', 'job', 'lastRun', 'lateByMs', 'learnedSchedule', 'nextDue', 'reason', 'state']);
+  assert.equal(j.job, 'nightly sync');
   assert.equal(j.state, 'late');
+  assert.ok(j.expectedCadence);
   assert.equal(j.lastRun.et, jFull.lastRun.et);
   assert.equal(j.evidence, undefined);
+  assert.equal(j.learnedSchedule === undefined || j.learnedSchedule !== j.expectedCadence, true);
   assert.ok(!('ms' in (j.lastRun || {})));
+  assert.equal(slim.agents[0].registryRoutines, undefined);
   assert.ok(Buffer.byteLength(JSON.stringify(slim)) < Buffer.byteLength(JSON.stringify(full)));
 });
 
@@ -720,8 +723,12 @@ test('GET /api/swarm/cadence is login gated, read-only and reports the seeded jo
     assert.equal(job('alpha', '3 ways').state, 'on_time');
     assert.equal(job('alpha', 'ghost routine'), undefined);
     // Default diet: slim job rows, no evidence / pauseSource.
-    assert.deepEqual(Object.keys(job('alpha', 'nightly sync')).sort(), ['expectedCadence', 'job', 'lastRun', 'lateByMs', 'learnedSchedule', 'nextDue', 'reason', 'state']);
-    assert.equal(job('alpha', 'nightly sync').evidence, undefined);
+    const lateRow = job('alpha', 'nightly sync');
+    assert.equal(lateRow.job, 'nightly sync');
+    assert.equal(lateRow.state, 'late');
+    assert.ok(lateRow.expectedCadence);
+    assert.ok(lateRow.lastRun && lateRow.lastRun.et);
+    assert.equal(lateRow.evidence, undefined);
     assert.equal(job('alpha', 'quiet report').pauseSource, undefined);
     assert.equal(by('bravo').state, 'on_demand');
     assert.equal(by('charlie').state, 'retired');
@@ -733,7 +740,7 @@ test('GET /api/swarm/cadence is login gated, read-only and reports the seeded jo
     assert.equal(d.paused.length, 2);
     assert.deepEqual(d.paused.map(p => p.job).sort(), ['poller watch', 'quiet report']);
     assert.equal(d.flags[0].job, 'nightly sync');
-    assert.ok(Buffer.byteLength(JSON.stringify(d)) < 40000, 'slim default under 40 KB');
+    assert.ok(Buffer.byteLength(JSON.stringify(d)) < 35000, 'slim default under 35 KB');
     const one = await (await fetch(srv.base + '/api/swarm/cadence?agent=ALPHA', srv.H)).json();
     assert.deepEqual(one.agents.map(a => a.name), ['alpha']);
     assert.equal(one.filteredTo, 'alpha');

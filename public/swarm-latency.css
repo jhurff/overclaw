@@ -1,0 +1,23 @@
+/* Swarm monitor latency panel (TASK-20261228-008). Theme tokens only so the
+ * dark default and every light pack keep their own contrast. Stacks at 390px. */
+.lat-panel {
+  background: var(--oc-bg-card);
+  color: var(--oc-text);
+  border: 1px solid var(--oc-border);
+  border-radius: var(--oc-radius, 8px);
+  padding: 0.8rem 0.9rem;
+  margin: 0 0 0.9rem;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.lat-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.9rem; }
+.lat-title { font-size: 0.95rem; font-weight: 700; margin: 0; color: var(--oc-text-heading, var(--oc-text)); }
+.lat-lead, .lat-note { font-size: 0.8rem; color: var(--oc-text-muted); margin: 0.4rem 0; overflow-wrap: anywhere; }
+.lat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 0.5rem; margin: 0.5rem 0; }
+.lat-card { border: 1px solid var(--oc-border); border-radius: 4px; padding: 0.45rem 0.55rem; min-width: 0; }
+.lat-name { font-size: 0.78rem; font-weight: 700; color: var(--oc-text); overflow-wrap: anywhere; }
+.lat-metric { font-size: 0.76rem; color: var(--oc-text); margin-top: 0.15rem; font-variant-numeric: tabular-nums; }
+.lat-status { font-size: 0.8rem; font-weight: 700; color: var(--oc-text); }
+.lat-status.is-slow { color: var(--oc-warning-text, var(--oc-text)); }
+.lat-panel:focus-visible { outline: 2px solid var(--oc-accent-text); outline-offset: 2px; }

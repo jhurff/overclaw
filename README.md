@@ -149,6 +149,8 @@ If `MCP_API_KEY` is not set, the MCP and agent REST routes stay open as before.
 
 `GET /api/swarm/cadence` is a read-only view of each recurring job's expected cadence, last run, next due time (Eastern) and state (`on_time`, `late`, `learning`, `on_demand` and more). A job is late only when its last run is older than twice its own interval plus 30 minutes, for an Active agent. See [docs/cadence.md](docs/cadence.md).
 
+The Swarm monitor APIs (`/api/swarm/summary`, `/api/swarm/cadence`, `/api/swarm/taskboard`, `/api/swarm/flag-ledger`) share a 45 second server snapshot, send `Server-Timing`, and support ETag revalidation plus gzip or brotli. See [docs/latency.md](docs/latency.md).
+
 ### Network access
 
 The server listens on `PORT` (default `8355`) and `BIND_HOST` (default `127.0.0.1`).
