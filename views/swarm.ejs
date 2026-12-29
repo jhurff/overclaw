@@ -346,6 +346,7 @@
   <link rel="stylesheet" href="/cadence.css?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>">
   <link rel="stylesheet" href="/routine-health.css?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>">
   <link rel="stylesheet" href="/flag-ledger.css?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>">
+  <link rel="stylesheet" href="/swarm-latency.css?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>">
 </head>
 <body>
   <%- include('partials/app-header') %>
@@ -384,6 +385,9 @@
 
       <!-- False-alarm ledger by monitor (public/flag-ledger.js, TASK-20261226-009) -->
       <div id="flag-ledger-root" data-flag-ledger=""></div>
+
+      <!-- Monitor speed: p50/p95 from Server-Timing samples (TASK-20261228-008) -->
+      <div id="swarm-latency-root" data-swarm-latency=""></div>
 
       <div id="cadence-root" data-cadence=""></div>
 
@@ -991,6 +995,7 @@
   <script src="/cadence.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
   <script src="/routine-health.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
   <script src="/flag-ledger.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
+  <script src="/swarm-latency.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
   <script src="/swarm-feed.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
   <script src="/swarm-timeline.js?v=<%= typeof assetV !== 'undefined' ? assetV : '' %>"></script>
 <%- include('partials/chrome-end') %>

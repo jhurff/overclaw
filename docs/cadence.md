@@ -35,3 +35,5 @@ Read-only endpoint: `GET /api/swarm/cadence` (login or bearer key, same as the r
 ## Payload
 
 Names and times only: agent nicknames, job names, run times and heartbeat file names. No registry contact details, ids, tokens, or document text.
+
+The default response is slim. Empty and unused fields are omitted. Pass `detail=1` for evidence, full timestamps, and registry routine labels.

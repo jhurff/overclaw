@@ -89,6 +89,8 @@ describe('swarm summary diet', () => {
       brainActivity: fat.brainActivity,
     });
     assert.equal('heartbeats' in payload, false);
+    assert.equal('brainStats' in payload, false);
+    assert.equal('standing' in payload.taskBoard, false);
     const bytes = Buffer.byteLength(JSON.stringify(payload));
     assert.ok(bytes < SUMMARY_SIZE_BUDGET, `summary is ${bytes} bytes (budget ${SUMMARY_SIZE_BUDGET})`);
   });
@@ -107,7 +109,9 @@ describe('swarm summary diet', () => {
     // swarm.ejs + swarm-feed.js
     assert.ok(payload.taskBoard.stats);
     assert.ok(Array.isArray(payload.taskBoard.inbox));
+    assert.ok(payload.taskBoard.inbox.length <= 5);
     assert.ok(Array.isArray(payload.taskBoard.inProgress));
+    assert.equal(payload.taskBoard.inProgress.length, fat.taskBoard.inProgress.length);
     assert.ok(Array.isArray(payload.taskBoard.blocked));
     assert.ok(Array.isArray(payload.taskBoard.done));
     assert.ok(Array.isArray(payload.alerts));

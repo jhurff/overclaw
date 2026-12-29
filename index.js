@@ -2186,7 +2186,18 @@ app.post('/api/security/scan', dashboardRateLimit, async (req, res) => {
 const {
   buildSummaryPayload,
   paginate: paginateSwarm,
+  slimTaskBoardEndpoint,
 } = require('./lib/swarmSummary');
+const { createSwarmMonitorCache, brainStamp } = require('./lib/swarmMonitorCache');
+const { sendMonitorJson, latencySnapshot } = require('./lib/monitorHttp');
+
+// Shared 45 s snapshot for summary, cadence, taskboard, routine-health and
+// flag-ledger. Stamp changes on Brain writes so a new heartbeat shows up
+// without waiting out the TTL. Data stays at most 60 s stale.
+const monitorCache = createSwarmMonitorCache({
+  ttlMs: 45 * 1000,
+  getStamp: () => brainStamp(brainStore),
+});
 
 async function loadSwarmBoardAndAgents() {
   let taskBoard = { inbox:[], inProgress:[], blocked:[], done:[], parked:[], standing:{ scheduled:[], active:[], inactive:[] }, stats:{} };
@@ -2220,28 +2231,96 @@ async function loadSwarmHeartbeatsHeatmapAlerts() {
   return { heartbeats, heatmap, alerts, lastHeartbeat };
 }
 
-app.get('/api/swarm/summary', async (req, res) => {
-  try {
-    const [{ taskBoard, agents }, { heatmap, alerts, lastHeartbeat }] = await Promise.all([
-      loadSwarmBoardAndAgents(),
-      loadSwarmHeartbeatsHeatmapAlerts(),
+async function computeMonitorSnapshot() {
+  const [{ taskBoard, agents }, hbPack] = await Promise.all([
+    loadSwarmBoardAndAgents(),
+    loadSwarmHeartbeatsHeatmapAlerts(),
+  ]);
+  const brainStats = brainStore ? brainStore.stats() : null;
+  const brainActivity = brainStore ? brainStore.getAgentActivitySummary() : [];
+
+  let cadence = null;
+  let standingAvailable = true;
+  let pausesAvailable = true;
+  if (vaultReader) {
+    const [registryText, heartbeatEntries, heartbeatContents] = await Promise.all([
+      vaultReader.getAgentRegistryText().catch(() => ''),
+      vaultReader.listHeartbeatEntries().catch(() => []),
+      vaultReader.listHeartbeatContents().catch(() => null),
     ]);
-    const brainStats = brainStore ? brainStore.stats() : null;
-    const brainActivity = brainStore ? brainStore.getAgentActivitySummary() : [];
-    // Slim: no full heartbeats array, done/notes capped (TASK-20261215-008).
-    res.json(buildSummaryPayload({
-      taskBoard, agents, heatmap, alerts, lastHeartbeat, brainStats, brainActivity,
-    }));
+    let standing = [];
+    try {
+      const st = taskBoard.standing || {};
+      standing = [...(st.scheduled || []), ...(st.active || []), ...(st.inactive || [])].map(t => ({
+        taskId: t.taskId, cadence: t.cadence, heartbeatJob: t.heartbeatJob,
+        standingStatus: t.standingStatus, agent: t.agent, title: t.title, pauseMark: !!t.pauseMark,
+      }));
+    } catch (e) {
+      standingAvailable = false;
+      console.warn('[cadence] task board unavailable, using heartbeat intervals only: ' + e.message);
+    }
+    let routinePausesText = '';
+    try {
+      routinePausesText = await vaultReader.getFile('03 - Agents/Coordination/Routine Pauses.md');
+    } catch (e) {
+      pausesAvailable = false;
+      if (e.code !== 'ENOENT') console.warn('[cadence] routine pauses unavailable: ' + e.message);
+    }
+    const rules = (instanceConfig.readInstanceConfig() || {}).heartbeatKeyRules || [];
+    cadence = cadenceLib.buildCadence({
+      registry: agents, registryText, heartbeats: heartbeatEntries, standing, routinePausesText, contents: heartbeatContents,
+      retiredPolicy: alertPolicyLib.loadRetiredPolicy(),
+      deriveKeys: reg => deriveHeartbeatKeys(reg, rules),
+      matchRetired: alertPolicyLib.matchRetired,
+      now: Date.now(),
+    });
+    cadence.standingAvailable = standingAvailable;
+    cadence.pausesAvailable = pausesAvailable;
+
+    const routineHealth = routineHealthLib.buildRoutineHealth({
+      cadence, heartbeats: heartbeatEntries, contents: heartbeatContents, registry: agents,
+      deriveKeys: reg => deriveHeartbeatKeys(reg, rules),
+      now: Date.now(),
+    });
+    return {
+      taskBoard, agents, heartbeatEntries, heartbeatContents,
+      heatmap: hbPack.heatmap, alerts: hbPack.alerts, lastHeartbeat: hbPack.lastHeartbeat,
+      heartbeats: hbPack.heartbeats, brainStats, brainActivity, cadence, routineHealth,
+    };
+  }
+  return {
+    taskBoard, agents, heartbeatEntries: [], heartbeatContents: null,
+    heatmap: hbPack.heatmap, alerts: hbPack.alerts, lastHeartbeat: hbPack.lastHeartbeat,
+    heartbeats: hbPack.heartbeats, brainStats, brainActivity, cadence: null, routineHealth: null,
+  };
+}
+
+async function getMonitorSnapshot() {
+  return monitorCache.get(computeMonitorSnapshot);
+}
+
+app.get('/api/swarm/summary', async (req, res) => {
+  const startedAt = Date.now();
+  try {
+    const snap = await getMonitorSnapshot();
+    const detail = String(req.query.detail || '') === '1';
+    sendMonitorJson(req, res, buildSummaryPayload({
+      taskBoard: snap.taskBoard, agents: snap.agents, heatmap: snap.heatmap, alerts: snap.alerts,
+      lastHeartbeat: snap.lastHeartbeat, brainStats: snap.brainStats, brainActivity: snap.brainActivity,
+    }, { detail }), { startedAt, endpoint: 'summary', cacheControl: 'private, no-cache' });
   } catch (err) {
     console.error('[swarm/summary] error:', err.message);
     res.status(500).json({ error: err.message });
   }
 });
 
-// GET /api/swarm/taskboard?column=&cursor=&limit= — full board, paginated (read-only)
+// GET /api/swarm/taskboard?column=&cursor=&limit=&detail= : full board, paginated (read-only)
 app.get('/api/swarm/taskboard', async (req, res) => {
+  const startedAt = Date.now();
   try {
-    const { taskBoard } = await loadSwarmBoardAndAgents();
+    const snap = await getMonitorSnapshot();
+    const detail = String(req.query.detail || '') === '1';
+    const taskBoard = slimTaskBoardEndpoint(snap.taskBoard, { detail });
     const column = String(req.query.column || '').trim();
     const cursor = Number(req.query.cursor || 0);
     const limit = Number(req.query.limit || 50);
@@ -2250,9 +2329,11 @@ app.get('/api/swarm/taskboard', async (req, res) => {
       if (!Array.isArray(items)) {
         return res.status(400).json({ error: 'Unknown column', column });
       }
-      return res.json({ column, ...paginateSwarm(items, { cursor, limit }) });
+      return sendMonitorJson(req, res, { column, ...paginateSwarm(items, { cursor, limit }) }, {
+        startedAt, endpoint: 'taskboard', cacheControl: 'private, no-cache',
+      });
     }
-    res.json({
+    sendMonitorJson(req, res, {
       stats: taskBoard.stats || {},
       source: taskBoard.source,
       standing: taskBoard.standing,
@@ -2264,7 +2345,8 @@ app.get('/api/swarm/taskboard', async (req, res) => {
         done: paginateSwarm(taskBoard.done || [], { cursor, limit }),
       },
       notes: paginateSwarm(taskBoard.notes || [], { cursor, limit }),
-    });
+      detail,
+    }, { startedAt, endpoint: 'taskboard', cacheControl: 'private, no-cache' });
   } catch (err) {
     console.error('[swarm/taskboard] error:', err.message);
     res.status(500).json({ error: err.message });
@@ -2274,7 +2356,9 @@ app.get('/api/swarm/taskboard', async (req, res) => {
 // GET /api/swarm/heartbeats?cursor=&limit= — full heartbeat list, paginated (read-only)
 app.get('/api/swarm/heartbeats', async (req, res) => {
   try {
-    const { heartbeats, lastHeartbeat } = await loadSwarmHeartbeatsHeatmapAlerts();
+    const snap = await getMonitorSnapshot();
+    const heartbeats = snap ? snap.heartbeats : [];
+    const lastHeartbeat = snap ? snap.lastHeartbeat : {};
     const cursor = Number(req.query.cursor || 0);
     const limit = Number(req.query.limit || 50);
     res.json({ lastHeartbeat, ...paginateSwarm(heartbeats, { cursor, limit }) });
@@ -2288,61 +2372,16 @@ app.get('/api/swarm/heartbeats', async (req, res) => {
 // ---------------------------------------------------------------------------
 // GET /api/swarm/cadence — expected cadence and silence state per recurring job
 // Read-only. Derived from heartbeats, the Agent Registry, Task Board standing
-// rows and Routine Pauses.md; see lib/cadence.js for the rules. Cached for a
-// minute. No secrets.
+// rows and Routine Pauses.md; see lib/cadence.js for the rules. Shared 45 s
+// snapshot. No secrets.
 // ---------------------------------------------------------------------------
-let cadenceCache = { at: 0, data: null, pending: null };
 async function computeCadence() {
-  if (!vaultReader) return null;
-  const now = Date.now();
-  if (cadenceCache.data && now - cadenceCache.at < 60 * 1000) return cadenceCache.data;
-  if (cadenceCache.pending) return cadenceCache.pending;
-  cadenceCache.pending = (async () => {
-    const [registry, registryText, heartbeats, heartbeatContents] = await Promise.all([
-      vaultReader.getAgentRegistry(),
-      vaultReader.getAgentRegistryText().catch(() => ''),
-      vaultReader.listHeartbeatEntries(),
-      // Times a date-only heartbeat name from a timestamp in its content (TASK-20261224-009).
-      vaultReader.listHeartbeatContents().catch(() => null),
-    ]);
-    let standing = [];
-    let standingAvailable = true;
-    try {
-      const board = await vaultReader.getTaskBoard();
-      const st = board.standing || {};
-      standing = [...(st.scheduled || []), ...(st.active || []), ...(st.inactive || [])].map(t => ({
-        taskId: t.taskId, cadence: t.cadence, heartbeatJob: t.heartbeatJob,
-        standingStatus: t.standingStatus, agent: t.agent, title: t.title, pauseMark: !!t.pauseMark,
-      }));
-    } catch (e) {
-      standingAvailable = false;
-      console.warn('[cadence] task board unavailable, using heartbeat intervals only: ' + e.message);
-    }
-    let routinePausesText = '';
-    let pausesAvailable = true;
-    try {
-      routinePausesText = await vaultReader.getFile('03 - Agents/Coordination/Routine Pauses.md');
-    } catch (e) {
-      pausesAvailable = false;
-      if (e.code !== 'ENOENT') console.warn('[cadence] routine pauses unavailable: ' + e.message);
-    }
-    const rules = (instanceConfig.readInstanceConfig() || {}).heartbeatKeyRules || [];
-    const data = cadenceLib.buildCadence({
-      registry, registryText, heartbeats, standing, routinePausesText, contents: heartbeatContents,
-      retiredPolicy: alertPolicyLib.loadRetiredPolicy(),
-      deriveKeys: reg => deriveHeartbeatKeys(reg, rules),
-      matchRetired: alertPolicyLib.matchRetired,
-      now: Date.now(),
-    });
-    data.standingAvailable = standingAvailable;
-    data.pausesAvailable = pausesAvailable;
-    cadenceCache = { at: Date.now(), data, pending: null };
-    return data;
-  })().catch(err => { cadenceCache.pending = null; throw err; });
-  return cadenceCache.pending;
+  const snap = await getMonitorSnapshot();
+  return snap ? snap.cadence : null;
 }
 
 app.get('/api/swarm/cadence', async (req, res) => {
+  const startedAt = Date.now();
   try {
     const data = await computeCadence();
     if (!data) return res.status(503).json({ error: 'Brain not available' });
@@ -2358,7 +2397,7 @@ app.get('/api/swarm/cadence', async (req, res) => {
     // Default diet: slim rows, no evidence. Agent pages and ?detail=1 get the full build.
     if (!detail) out = cadenceLib.slimCadencePayload(out);
     else out = Object.assign({}, out, { detail: true });
-    res.json(out);
+    sendMonitorJson(req, res, out, { startedAt, endpoint: 'cadence', cacheControl: 'private, no-cache' });
   } catch (err) {
     console.error('[swarm/cadence] error:', err.message);
     res.status(500).json({ error: 'Cadence could not be computed' });
@@ -2369,49 +2408,32 @@ app.get('/api/swarm/cadence', async (req, res) => {
 // GET /api/swarm/routine-health: latest run outcome per routine, per agent
 // (ok, failed, skipped, no heartbeat, stuck, paused) with consecutive failure/skip counts.
 // Read-only. Slim by design: a separate endpoint so /api/swarm/cadence keeps
-// its payload size and latency. Cached for a minute. Notes are redacted and
+// its payload size and latency. Shared 45 s snapshot. Notes are redacted and
 // heartbeat bodies are never returned. TASK-20261221-006.
 // ---------------------------------------------------------------------------
-let routineHealthCache = { at: 0, data: null, pending: null };
 async function computeRoutineHealth() {
-  if (!vaultReader) return null;
-  const now = Date.now();
-  if (routineHealthCache.data && now - routineHealthCache.at < 60 * 1000) return routineHealthCache.data;
-  if (routineHealthCache.pending) return routineHealthCache.pending;
-  routineHealthCache.pending = (async () => {
-    const [cadence, heartbeats, contents, registry] = await Promise.all([
-      computeCadence(),
-      vaultReader.listHeartbeatEntries(),
-      vaultReader.listHeartbeatContents(),
-      vaultReader.getAgentRegistry(),
-    ]);
-    const rules = (instanceConfig.readInstanceConfig() || {}).heartbeatKeyRules || [];
-    const data = routineHealthLib.buildRoutineHealth({
-      cadence, heartbeats, contents, registry,
-      deriveKeys: reg => deriveHeartbeatKeys(reg, rules),
-      now: Date.now(),
-    });
-    routineHealthCache = { at: Date.now(), data, pending: null };
-    return data;
-  })().catch(err => { routineHealthCache.pending = null; throw err; });
-  return routineHealthCache.pending;
+  const snap = await getMonitorSnapshot();
+  return snap ? snap.routineHealth : null;
 }
 
 app.get('/api/swarm/routine-health', async (req, res) => {
+  const startedAt = Date.now();
   try {
     const data = await computeRoutineHealth();
     if (!data) return res.status(503).json({ error: 'Brain not available' });
-    res.set('Cache-Control', 'private, no-store');
     const want = String(req.query.agent || '').trim().toLowerCase().slice(0, 80);
-    if (!want) return res.json(data);
-    const agents = data.agents.filter(a => a.name.toLowerCase() === want);
-    const flagged = data.flagged.filter(f => f.agent.toLowerCase() === want);
-    return res.json(Object.assign({}, data, {
-      agents,
-      flagged,
-      summary: routineHealthLib.summarize(agents, flagged),
-      filteredTo: want,
-    }));
+    let out = data;
+    if (want) {
+      const agents = data.agents.filter(a => a.name.toLowerCase() === want);
+      const flagged = data.flagged.filter(f => f.agent.toLowerCase() === want);
+      out = Object.assign({}, data, {
+        agents,
+        flagged,
+        summary: routineHealthLib.summarize(agents, flagged),
+        filteredTo: want,
+      });
+    }
+    sendMonitorJson(req, res, out, { startedAt, endpoint: 'routine-health', cacheControl: 'private, no-store' });
   } catch (err) {
     console.error('[swarm/routine-health] error:', err.message);
     res.status(500).json({ error: 'Routine health could not be computed' });
@@ -2443,10 +2465,12 @@ function parseFmSafe(content) {
 
 async function buildFlagLedgerSnapshot(now) {
   const snap = { errors: {} };
+  let monitor = null;
+  try { monitor = await getMonitorSnapshot(); } catch (err) { monitor = null; }
   // 1. Heartbeat alerts
   try {
     if (!vaultReader) throw new Error('vault unavailable');
-    const alerts = await vaultReader.getAlerts({ nowMs: now });
+    const alerts = (monitor && monitor.alerts) || await vaultReader.getAlerts({ nowMs: now });
     const listed = new Map();
     const active = [];
     for (const a of alerts || []) {
@@ -2464,7 +2488,7 @@ async function buildFlagLedgerSnapshot(now) {
   }
   // 2. Routine health
   try {
-    const rh = await computeRoutineHealth();
+    const rh = (monitor && monitor.routineHealth) || await computeRoutineHealth();
     if (!rh) throw new Error('routine health unavailable');
     const rows = new Map();
     for (const a of rh.agents || []) for (const r of a.routines || []) rows.set(flagLedger.routineKey(r.agent, r.job), r);
@@ -2479,7 +2503,7 @@ async function buildFlagLedgerSnapshot(now) {
   // 3. Task Board stuck
   try {
     if (!vaultReader) throw new Error('vault unavailable');
-    const board = await vaultReader.getTaskBoard();
+    const board = (monitor && monitor.taskBoard) || await vaultReader.getTaskBoard();
     if (!board || board.source == null) throw new Error('task board unavailable');
     flagTaskBoardStuck(board, now);
     const byId = new Map();
@@ -2552,7 +2576,7 @@ function startFlagLedger() {
 
 // GET /api/swarm/flag-ledger: per-source 7- and 30-day counts plus recent ledger rows. Read-only.
 app.get('/api/swarm/flag-ledger', async (req, res) => {
-  res.set('Cache-Control', 'private, no-store');
+  const startedAt = Date.now();
   try {
     const db = flagLedgerHandle();
     if (!db) return res.status(503).json({ error: 'Ledger storage not available' });
@@ -2562,7 +2586,7 @@ app.get('/api/swarm/flag-ledger', async (req, res) => {
     out.canClassify = !demo && (role === 'admin' || role === 'editor');
     out.demo = !!demo;
     if (demo) out.note = 'Demo data: this ledger only records flags seen in the sample data while this demo process runs. ' + out.note;
-    res.json(out);
+    sendMonitorJson(req, res, out, { startedAt, endpoint: 'flag-ledger', cacheControl: 'private, no-store', attachLatency: true });
   } catch (err) {
     console.error('[flag-ledger] error:', err.message);
     res.status(500).json({ error: 'Flag ledger could not be read' });
