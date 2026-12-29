@@ -193,7 +193,8 @@ test('slimCadencePayload drops evidence and keeps the thin job row', () => {
   assert.ok(jFull.evidence && jFull.evidence.lastRuns);
   const slim = cadence.slimCadencePayload(full);
   assert.equal(slim.detail, false);
-  const j = jobOf(slim, 'alpha', 'nightly-sync');
+  const expanded = cadence.expandCadencePayload(slim);
+  const j = jobOf(expanded, 'alpha', 'nightly-sync');
   assert.equal(j.job, 'nightly sync');
   assert.equal(j.state, 'late');
   assert.ok(j.expectedCadence);
@@ -202,6 +203,7 @@ test('slimCadencePayload drops evidence and keeps the thin job row', () => {
   assert.equal(j.learnedSchedule === undefined || j.learnedSchedule !== j.expectedCadence, true);
   assert.ok(!('ms' in (j.lastRun || {})));
   assert.equal(slim.agents[0].registryRoutines, undefined);
+  assert.ok(Array.isArray(slim.agents[0].jobs[0]));
   assert.ok(Buffer.byteLength(JSON.stringify(slim)) < Buffer.byteLength(JSON.stringify(full)));
 });
 
@@ -708,7 +710,8 @@ test('GET /api/swarm/cadence is login gated, read-only and reports the seeded jo
     assert.ok([404, 405].includes(post.status), 'POST status ' + post.status);
     const r = await fetch(srv.base + '/api/swarm/cadence', srv.H);
     assert.equal(r.status, 200);
-    const d = await r.json();
+    const raw = await r.json();
+    const d = cadence.expandCadencePayload(raw);
     assert.equal(d.timezone, 'America/New_York');
     assert.equal(d.rules.windowDays, 14);
     assert.equal(d.detail, false);
@@ -740,8 +743,8 @@ test('GET /api/swarm/cadence is login gated, read-only and reports the seeded jo
     assert.equal(d.paused.length, 2);
     assert.deepEqual(d.paused.map(p => p.job).sort(), ['poller watch', 'quiet report']);
     assert.equal(d.flags[0].job, 'nightly sync');
-    assert.ok(Buffer.byteLength(JSON.stringify(d)) < 35000, 'slim default under 35 KB');
-    const one = await (await fetch(srv.base + '/api/swarm/cadence?agent=ALPHA', srv.H)).json();
+    assert.ok(Buffer.byteLength(JSON.stringify(raw)) < 35000, 'slim default under 35 KB');
+    const one = cadence.expandCadencePayload(await (await fetch(srv.base + '/api/swarm/cadence?agent=ALPHA', srv.H)).json());
     assert.deepEqual(one.agents.map(a => a.name), ['alpha']);
     assert.equal(one.filteredTo, 'alpha');
     assert.equal(one.detail, false);
@@ -752,8 +755,8 @@ test('GET /api/swarm/cadence is login gated, read-only and reports the seeded jo
     assert.equal(quiet.pauseSource, 'routine-pauses');
     assert.equal(full.agents[0].jobs.find(x => x.job === 'poller watch').pauseSource, 'standing');
     assert.ok(late.evidence && late.evidence.lastRuns && late.evidence.lastRuns.length);
-    const raw = JSON.stringify(d);
-    assert.ok(!/token|secret|password|bearer/i.test(raw));
+    const dumped = JSON.stringify(d);
+    assert.ok(!/token|secret|password|bearer/i.test(dumped));
   } finally { srv.stop(); }
 });
 

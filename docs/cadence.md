@@ -36,4 +36,4 @@ Read-only endpoint: `GET /api/swarm/cadence` (login or bearer key, same as the r
 
 Names and times only: agent nicknames, job names, run times and heartbeat file names. No registry contact details, ids, tokens, or document text.
 
-The default response is slim. Empty and unused fields are omitted. Pass `detail=1` for evidence, full timestamps, and registry routine labels.
+The default response is slim. Each job is an array: job, state, expected cadence, learned schedule, last run (ET), next due (ET), late-by ms, reason, and standing source. The Swarm panel expands those rows before drawing the same text. Empty trailing cells are omitted. On-time and on-demand job reasons, duplicate late-job flag details, and unused pause fields stay on `detail=1`. Pass `detail=1` for object rows, evidence, full timestamps, and registry routine labels.

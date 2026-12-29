@@ -42,6 +42,66 @@
     return (a / 86400000).toFixed(1).replace(/\.0$/, '') + ' days';
   }
 
+  function whenEt(w) {
+    if (!w) return '';
+    if (typeof w === 'string') return w;
+    return w.et || '';
+  }
+
+  function expandJob(j) {
+    if (!j || j.job) return j;
+    if (Object.prototype.toString.call(j) === '[object Array]') {
+      return {
+        job: j[0],
+        state: j[1],
+        expectedCadence: j[2] || null,
+        learnedSchedule: j[3] || null,
+        lastRun: j[4] ? { et: j[4] } : null,
+        nextDue: j[5] ? { et: j[5] } : null,
+        lateByMs: j[6] === '' || j[6] == null ? null : j[6],
+        reason: j[7] || '',
+        cadenceSource: j[8] || null,
+      };
+    }
+    return {
+      job: j.j,
+      state: j.s,
+      expectedCadence: j.c,
+      learnedSchedule: j.g,
+      lastRun: j.l ? { et: j.l } : null,
+      nextDue: j.n ? { et: j.n } : null,
+      lateByMs: j.b,
+      reason: j.r || '',
+      cadenceSource: j.src,
+    };
+  }
+
+  function expandPayload(d) {
+    if (!d || d.detail) return d;
+    var out = d;
+    out.flags = (d.flags || []).map(function (f) {
+      return f.job ? f : { agent: f.a, job: f.j, lateByMs: f.b, reason: f.r };
+    });
+    out.paused = (d.paused || []).map(function (p) {
+      if (p.job) return p;
+      return {
+        agent: p.a, job: p.j, state: p.s, reason: p.r || '',
+        since: p.since ? { et: typeof p.since === 'string' ? p.since : p.since.et } : null,
+        graceUntil: p.grace ? { et: p.grace } : (p.graceUntil || null),
+      };
+    });
+    out.agents = (d.agents || []).map(function (a) {
+      return {
+        name: a.name,
+        registryStatus: a.registryStatus,
+        state: a.state,
+        note: a.note,
+        jobs: (a.jobs || []).map(expandJob),
+      };
+    });
+    return out;
+  }
+
   function jobTable(jobs, opts) {
     var wrap = el('div', 'cd-scroll');
     var t = el('table', 'cd-table');
@@ -71,8 +131,8 @@
         c.appendChild(el('div', 'cd-learned', 'Learned schedule: ' + j.learnedSchedule));
       }
       tr.appendChild(c);
-      var l = el('td', null, j.lastRun ? j.lastRun.et : '\u2014'); l.setAttribute('data-label', 'Last run (ET)'); tr.appendChild(l);
-      var n = el('td', null, j.nextDue ? j.nextDue.et : '\u2014'); n.setAttribute('data-label', 'Next due (ET)'); tr.appendChild(n);
+      var l = el('td', null, whenEt(j.lastRun) || '\u2014'); l.setAttribute('data-label', 'Last run (ET)'); tr.appendChild(l);
+      var n = el('td', null, whenEt(j.nextDue) || '\u2014'); n.setAttribute('data-label', 'Next due (ET)'); tr.appendChild(n);
       body.appendChild(tr);
       var why = j.reason;
       if (why && (j.state === 'late' || j.state === 'irregular' || j.state === 'superseded' || j.state === 'paused' || j.state === 'resumed' || j.state === 'learning' || j.state === 'one_off')) {
@@ -132,8 +192,8 @@
           job: p.job,
           state: p.state || 'paused',
           reason: p.reason || '',
-          since: p.since && p.since.et ? p.since.et : '',
-          graceUntil: p.graceUntil && p.graceUntil.et ? p.graceUntil.et : '',
+          since: whenEt(p.since),
+          graceUntil: whenEt(p.graceUntil),
         });
       });
     } else {
@@ -175,6 +235,7 @@
   }
 
   function render(root, d, opts) {
+    d = expandPayload(d || {});
     root.textContent = '';
     var panel = el('section', 'cd-panel');
     panel.setAttribute('aria-labelledby', 'cd-title');

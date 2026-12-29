@@ -17,7 +17,9 @@ Pass `detail=1` on summary, cadence, or taskboard to restore fields the default 
 
 ## Freshness
 
-The snapshot TTL is 45 seconds. A Brain write changes the document stamp, so the next request rebuilds. A new heartbeat shows in routine-health within 60 seconds. Concurrent requests share one in-flight compute. The cache stores Brain-derived monitor data only. Per-user fields such as `canClassify` are added after the cache lookup. The login gate still runs first.
+The snapshot soft TTL is 45 seconds. After that, or after a write to a path the monitor reads, the next request keeps serving the previous snapshot and rebuilds in the background. Data is never served past 60 seconds. Writes to other Brain paths do not change the stamp. A new heartbeat shows in routine-health within 60 seconds. Concurrent requests share one in-flight compute. The cache stores Brain-derived monitor data only. Per-user fields such as `canClassify` are added after the cache lookup. The login gate still runs first.
+
+`Accept-Encoding: gzip;q=0` refuses gzip. The server then sends identity, or brotli if the client still accepts `br`.
 
 ## Speed
 
@@ -25,4 +27,4 @@ Each of the four endpoints sends `Server-Timing: app;dur=<ms>`. `/api/swarm/flag
 
 ## Deploy
 
-No migration, new environment variable, or scheduler is required. Restart the OverClaw process after deploy. Rollback is the previous `main` commit.
+No migration, new environment variable, or scheduler is required. Restart the OverClaw process after deploy. Rollback is `82e4c4db6f82dce1c76c3eb30db79664640b5bdc`.

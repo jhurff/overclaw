@@ -2188,15 +2188,17 @@ const {
   paginate: paginateSwarm,
   slimTaskBoardEndpoint,
 } = require('./lib/swarmSummary');
-const { createSwarmMonitorCache, brainStamp } = require('./lib/swarmMonitorCache');
+const { createSwarmMonitorCache, monitorStamp } = require('./lib/swarmMonitorCache');
 const { sendMonitorJson, latencySnapshot } = require('./lib/monitorHttp');
 
-// Shared 45 s snapshot for summary, cadence, taskboard, routine-health and
-// flag-ledger. Stamp changes on Brain writes so a new heartbeat shows up
-// without waiting out the TTL. Data stays at most 60 s stale.
+// Shared snapshot for summary, cadence, taskboard, routine-health and
+// flag-ledger. Soft TTL 45 s starts a background rebuild. Callers keep the
+// previous snapshot while that rebuild runs. Data stays at most 60 s stale.
+// The stamp ignores Brain writes the monitor does not read.
 const monitorCache = createSwarmMonitorCache({
   ttlMs: 45 * 1000,
-  getStamp: () => brainStamp(brainStore),
+  maxStaleMs: 60 * 1000,
+  getStamp: () => monitorStamp(brainStore),
 });
 
 async function loadSwarmBoardAndAgents() {
