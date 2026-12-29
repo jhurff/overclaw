@@ -17,7 +17,7 @@ Pass `detail=1` on summary, cadence, or taskboard to restore fields the default 
 
 ## Freshness
 
-The snapshot soft TTL is 45 seconds. After that, or after a write to a path the monitor reads, the next request keeps serving the previous snapshot and rebuilds in the background. Data is never served past 60 seconds. Writes to other Brain paths do not change the stamp. A new heartbeat shows in routine-health within 60 seconds. Concurrent requests share one in-flight compute. The cache stores Brain-derived monitor data only. Per-user fields such as `canClassify` are added after the cache lookup. The login gate still runs first.
+The snapshot soft TTL is 45 seconds. After that, or after a write to a path the monitor reads, the next request keeps serving the previous snapshot and rebuilds in the background. Data is never served past 60 seconds. Writes to other Brain paths do not change the stamp. Monitor paths include Routine Pauses, Routine Aliases, Routine Quiet Stops, and Flag Ledger under `03 - Agents/Coordination/`. A new heartbeat shows in routine-health within 60 seconds. Concurrent requests share one in-flight compute. The cache stores Brain-derived monitor data only. Per-user fields such as `canClassify` are added after the cache lookup. The login gate still runs first.
 
 `Accept-Encoding: gzip;q=0` refuses gzip. The server then sends identity, or brotli if the client still accepts `br`.
 

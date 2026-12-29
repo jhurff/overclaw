@@ -13,6 +13,7 @@
     irregular: { label: 'Uneven', glyph: '~' },
     superseded: { label: 'Replaced', glyph: '\u21AA' },
     paused: { label: 'Paused', glyph: '\u23F8' },
+    ended: { label: 'Ended', glyph: '\u23F9' },
     resumed: { label: 'Resume grace', glyph: '\u23F1' },
     retired: { label: 'Retired', glyph: '\u2715' },
     active: { label: 'Active', glyph: '\u2713' },
@@ -199,7 +200,7 @@
     } else {
       (d.agents || []).forEach(function (a) {
         (a.jobs || []).forEach(function (j) {
-          if (j.state === 'paused' || j.state === 'resumed') {
+          if (j.state === 'paused' || j.state === 'resumed' || j.state === 'ended') {
             items.push({
               agent: a.name,
               job: j.job,
@@ -214,8 +215,8 @@
     }
     if (!items.length) return null;
     var box = el('div', 'cd-paused');
-    box.appendChild(el('h3', 'cd-sub', items.length + ' paused / resume grace'));
-    box.appendChild(el('p', 'cd-none', 'Read-only. Paused and resume-grace jobs are not flagged late.'));
+    box.appendChild(el('h3', 'cd-sub', items.length + ' paused / ended / resume grace'));
+    box.appendChild(el('p', 'cd-none', 'Read-only. Paused, ended and resume-grace jobs are not flagged late.'));
     var ul = el('ul', 'cd-paused-list');
     items.forEach(function (p) {
       var li = el('li');
@@ -225,6 +226,7 @@
       }
       li.appendChild(el('span', 'cd-paused-job', p.job));
       if (p.state === 'resumed') li.appendChild(document.createTextNode(' (resume grace)'));
+      if (p.state === 'ended') li.appendChild(document.createTextNode(' (ended)'));
       if (p.since) li.appendChild(document.createTextNode(' \u00B7 since ' + p.since));
       if (p.graceUntil) li.appendChild(document.createTextNode(' \u00B7 until ' + p.graceUntil));
       if (p.reason) li.appendChild(document.createTextNode(' \u2014 ' + p.reason));

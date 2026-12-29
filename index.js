@@ -2189,6 +2189,7 @@ const {
   slimTaskBoardEndpoint,
 } = require('./lib/swarmSummary');
 const { createSwarmMonitorCache, monitorStamp } = require('./lib/swarmMonitorCache');
+const routineConfig = require('./lib/routineConfig');
 const { sendMonitorJson, latencySnapshot } = require('./lib/monitorHttp');
 
 // Shared snapshot for summary, cadence, taskboard, routine-health and
@@ -2268,9 +2269,16 @@ async function computeMonitorSnapshot() {
       pausesAvailable = false;
       if (e.code !== 'ENOENT') console.warn('[cadence] routine pauses unavailable: ' + e.message);
     }
+    let routineAliasesText = '';
+    let quietStopsText = '';
+    try { routineAliasesText = await vaultReader.getFile(routineConfig.ALIASES_PATH); }
+    catch (e) { if (e.code !== 'ENOENT') console.warn('[routine-health] aliases unavailable: ' + e.message); }
+    try { quietStopsText = await vaultReader.getFile(routineConfig.QUIET_STOPS_PATH); }
+    catch (e) { if (e.code !== 'ENOENT') console.warn('[routine-health] quiet stops unavailable: ' + e.message); }
     const rules = (instanceConfig.readInstanceConfig() || {}).heartbeatKeyRules || [];
     cadence = cadenceLib.buildCadence({
       registry: agents, registryText, heartbeats: heartbeatEntries, standing, routinePausesText, contents: heartbeatContents,
+      routineAliasesText, quietStopsText,
       retiredPolicy: alertPolicyLib.loadRetiredPolicy(),
       deriveKeys: reg => deriveHeartbeatKeys(reg, rules),
       matchRetired: alertPolicyLib.matchRetired,
@@ -2282,6 +2290,7 @@ async function computeMonitorSnapshot() {
     const routineHealth = routineHealthLib.buildRoutineHealth({
       cadence, heartbeats: heartbeatEntries, contents: heartbeatContents, registry: agents,
       deriveKeys: reg => deriveHeartbeatKeys(reg, rules),
+      routineAliasesText,
       now: Date.now(),
     });
     return {
@@ -2493,7 +2502,14 @@ async function buildFlagLedgerSnapshot(now) {
     const rh = (monitor && monitor.routineHealth) || await computeRoutineHealth();
     if (!rh) throw new Error('routine health unavailable');
     const rows = new Map();
-    for (const a of rh.agents || []) for (const r of a.routines || []) rows.set(flagLedger.routineKey(r.agent, r.job), r);
+    for (const a of rh.agents || []) for (const r of a.routines || []) {
+      const key = flagLedger.routineKey(r.agent, r.job);
+      rows.set(key, r);
+      for (const alias of r.aliases || []) {
+        const aliasKey = flagLedger.routineKey(r.agent, alias);
+        if (!rows.has(aliasKey)) rows.set(aliasKey, Object.assign({}, r, { aliasMerged: true, flagged: false }));
+      }
+    }
     const flagged = (rh.flagged || []).map(r => ({
       key: flagLedger.routineKey(r.agent, r.job),
       item: r.agent + ': ' + r.job + ' (' + String(r.outcome || '').replace(/_/g, ' ') + ')',
@@ -2560,6 +2576,16 @@ async function observeFlagLedger(opts = {}) {
       const snap = await buildFlagLedgerSnapshot(Date.now());
       snap.heartbeatFiles = await heartbeatFileEvidence(db, snap);
       const res = flagLedger.observe(db, snap, Date.now());
+      try {
+        let classText = '';
+        if (vaultReader) {
+          try { classText = await vaultReader.getFile(routineConfig.FLAG_LEDGER_PATH); }
+          catch (e) { if (e.code !== 'ENOENT') console.warn('[flag-ledger] classifications unavailable: ' + e.message); }
+        }
+        flagLedger.applyBrainClassifications(db, routineConfig.parseFlagClassifications(classText), Date.now());
+      } catch (err) {
+        console.warn('[flag-ledger] brain classifications skipped: ' + err.message);
+      }
       flagLedgerLastObserve = Date.now();
       return { result: res, errors: snap.errors };
     } finally {
@@ -2595,7 +2621,7 @@ app.get('/api/swarm/flag-ledger', async (req, res) => {
   }
 });
 
-// POST /api/swarm/flag-ledger/:id/classify { outcome: real|false|unclassified }
+// POST /api/swarm/flag-ledger/:id/classify { outcome: real|false|unclassified, reason? }
 // Session writers only (viewers are refused by the login gate). JSON only, and a
 // cross-site Origin is refused, on top of the SameSite=Lax session cookie.
 app.post('/api/swarm/flag-ledger/:id/classify', (req, res) => {
@@ -2617,7 +2643,7 @@ app.post('/api/swarm/flag-ledger/:id/classify', (req, res) => {
     const db = flagLedgerHandle();
     if (!db) return res.status(503).json({ error: 'Ledger storage not available' });
     const body = req.body || {};
-    const r = flagLedger.classify(db, req.params.id, String(body.outcome || ''), req.authUser.username);
+    const r = flagLedger.classify(db, req.params.id, String(body.outcome || ''), req.authUser.username, Date.now(), body.reason);
     if (!r.ok) return res.status(r.status).json({ error: r.error });
     res.json({ ok: true });
   } catch (err) {

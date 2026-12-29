@@ -151,6 +151,9 @@ test('monitor stamp ignores Brain paths the swarm monitor does not read', () => 
   const { isMonitorPath } = require('../lib/swarmMonitorCache');
   assert.equal(isMonitorPath('08 - QA-and-Monitoring/Heartbeats/Pool/alpha/x.md'), true);
   assert.equal(isMonitorPath('03 - Agents/Coordination/Task Board.md'), true);
+  assert.equal(isMonitorPath('03 - Agents/Coordination/Routine Aliases.md'), true);
+  assert.equal(isMonitorPath('03 - Agents/Coordination/Routine Quiet Stops.md'), true);
+  assert.equal(isMonitorPath('03 - Agents/Coordination/Flag Ledger.md'), true);
   assert.equal(isMonitorPath('02 - Projects/Notes.md'), false);
 });
 

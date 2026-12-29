@@ -11,6 +11,7 @@
     stuck: { label: 'Stuck', glyph: '\u25A0' },
     no_heartbeat: { label: 'No heartbeat', glyph: '\u25CB' },
     paused: { label: 'Paused', glyph: '\u23F8' },
+    ended: { label: 'Ended', glyph: '\u23F9' },
   };
 
   function el(tag, cls, text) {
@@ -51,6 +52,7 @@
       (s.stuck || 0) + ' stuck',
       (s.skipped || 0) + ' skipped',
       (s.paused || 0) + ' paused',
+      (s.ended || 0) + ' ended',
       (s.ok || 0) + ' ok',
       (s.routines || 0) + ' routines',
     ].join(' \u00B7 ');
@@ -79,7 +81,7 @@
       var st = streak(r);
       if (st) li.appendChild(document.createTextNode(' \u00B7 ' + st));
       if (r.lastRunET) li.appendChild(document.createTextNode(' \u00B7 last run ' + r.lastRunET));
-      if (r.note) li.appendChild(el('div', 'rh-note', r.note));
+      li.appendChild(el('div', 'rh-note', r.note || ('Flagged as ' + String(r.outcome || '').replace(/_/g, ' ') + '.')));
       ul.appendChild(li);
     });
     box.appendChild(ul);
@@ -146,7 +148,7 @@
     head.appendChild(h);
     head.appendChild(el('span', 'rh-sum', summaryLine(d.summary)));
     panel.appendChild(head);
-    panel.appendChild(el('p', 'rh-lead', 'Latest run outcome for each routine: OK, failed, skipped, no heartbeat, or paused. A missing heartbeat is not called stuck. Handled, resolved, paused and not-scheduled runs are not flagged. Checked ' + (d.generatedAtET || '') + '.'));
+    panel.appendChild(el('p', 'rh-lead', 'Latest run outcome for each routine: OK, failed, skipped, no heartbeat, paused, or ended. A missing heartbeat is not called stuck. Handled, resolved, paused, ended and not-scheduled runs are not flagged. Alias slugs of one routine count as that routine. A quiet-stop routine may stay silent up to its declared bound. Checked ' + (d.generatedAtET || '') + '.'));
     panel.appendChild(flaggedList(d, single));
 
     var how = el('details', 'rh-how');
@@ -167,7 +169,7 @@
       if (!single) sum.appendChild(el('span', 'rh-agent-name', a.name));
       else sum.appendChild(el('span', 'rh-agent-name', 'All routines'));
       var c = a.counts || {};
-      ['failed', 'no_heartbeat', 'stuck', 'skipped', 'paused', 'ok'].forEach(function (k) {
+      ['failed', 'no_heartbeat', 'stuck', 'skipped', 'paused', 'ended', 'ok'].forEach(function (k) {
         if (c[k]) {
           sum.appendChild(document.createTextNode(' '));
           sum.appendChild(badge(k, String(c[k])));

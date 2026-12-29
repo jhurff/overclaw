@@ -27,7 +27,7 @@
 .fl-num { font-variant-numeric: tabular-nums; }
 .fl-rate { font-size: 0.76rem; color: var(--oc-text); overflow-wrap: anywhere; }
 .fl-list { margin-top: 0.5rem; }
-.fl-list summary { cursor: pointer; padding: 0.25rem 0; min-height: 24px; color: var(--oc-text-link, var(--oc-accent-text)); font-size: 0.82rem; }
+.fl-list summary { cursor: pointer; padding: 0.55rem 0; min-height: 44px; box-sizing: border-box; color: var(--oc-text-link, var(--oc-accent-text)); font-size: 0.82rem; display: flex; align-items: center; }
 .fl-list summary:focus-visible, .fl-btn:focus-visible { outline: 2px solid var(--oc-accent-text); outline-offset: 2px; }
 .fl-rows { list-style: none; margin: 0.2rem 0 0; padding: 0; }
 .fl-row { padding: 0.4rem 0; border-top: 1px solid var(--oc-border); font-size: 0.8rem; color: var(--oc-text); min-width: 0; }
@@ -37,8 +37,13 @@
 .fl-why, .fl-when { color: var(--oc-text-muted); font-size: 0.76rem; }
 .fl-badge { display: inline-block; font-size: 0.72rem; font-weight: 700; padding: 0 6px; border-radius: 3px; border: 1px solid var(--oc-border-strong, var(--oc-border)); color: var(--oc-text); }
 .fl-actions { margin-top: 0.25rem; }
+.fl-reason {
+  display: block; width: 100%; max-width: 100%; box-sizing: border-box; margin: 0.25rem 0;
+  min-height: 44px; font: inherit; font-size: 0.82rem; padding: 0.4rem 0.5rem;
+  background: var(--oc-bg-card); color: var(--oc-text); border: 1px solid var(--oc-border-strong, var(--oc-border)); border-radius: 3px;
+}
 .fl-btn {
-  font: inherit; font-size: 0.74rem; margin: 0 0.2rem 0.2rem 0; padding: 0.2rem 0.45rem; min-height: 24px;
+  font: inherit; font-size: 0.82rem; margin: 0 0.2rem 0.2rem 0; padding: 0.45rem 0.7rem; min-height: 44px; min-width: 44px;
   background: var(--oc-bg-card); color: var(--oc-text); border: 1px solid var(--oc-border-strong, var(--oc-border)); border-radius: 3px; cursor: pointer;
 }
 @media (max-width: 480px) {

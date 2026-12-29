@@ -25,12 +25,12 @@
     return Math.round(w.falseAlarmRate * 100) + '% false (' + w['false'] + ' of ' + w.classified + ' classified)';
   }
 
-  function classify(id, outcome, done) {
+  function classify(id, outcome, reason, done) {
     fetch('/api/swarm/flag-ledger/' + encodeURIComponent(id) + '/classify', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ outcome: outcome })
+      body: JSON.stringify({ outcome: outcome, reason: reason || '' })
     }).then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       done(null);
@@ -76,7 +76,7 @@
       grid.appendChild(card);
     });
     panel.appendChild(grid);
-    panel.appendChild(el('p', 'fl-note', 'Real: the owner had to act. False: cleared with no action, or superseded. Unclassified: cleared, but the evidence does not say. A rate is shown only when at least one flag is classified real or false.'));
+    panel.appendChild(el('p', 'fl-note', 'Real: the owner had to act. False: cleared with no action, or superseded. Unclassified: cleared, but the evidence does not say. A rate is shown only when at least one flag is classified real or false. Agents classify a cleared row by writing 03 - Agents/Coordination/Flag Ledger.md with the ledger id, outcome real or false, and a reason. Signed-in editors can classify here with a reason.'));
 
     var rows = d.ledger || [];
     var det = el('details', 'fl-list');
@@ -96,6 +96,16 @@
         if (r.outcomeReason) li.appendChild(el('div', 'fl-why', r.outcomeReason));
         if (d.canClassify && r.clearedAt) {
           var td = el('div', 'fl-actions');
+          var reasonId = 'fl-reason-' + r.id;
+          var lab = el('label', 'fl-why', 'Reason');
+          lab.setAttribute('for', reasonId);
+          var inp = el('input', 'fl-reason');
+          inp.id = reasonId;
+          inp.type = 'text';
+          inp.maxLength = 240;
+          inp.placeholder = 'Why this flag was real or false';
+          td.appendChild(lab);
+          td.appendChild(inp);
           td.appendChild(el('span', 'fl-why', 'Classify: '));
           ['real', 'false', 'unclassified'].forEach(function (o) {
             if (o === r.outcome) return;
@@ -104,7 +114,7 @@
             b.setAttribute('aria-label', 'Mark ' + r.item + ' as ' + o);
             b.addEventListener('click', function () {
               b.disabled = true;
-              classify(r.id, o, function (err) {
+              classify(r.id, o, inp.value, function (err) {
                 if (err) { b.disabled = false; b.textContent = 'Failed'; return; }
                 load(root);
               });
