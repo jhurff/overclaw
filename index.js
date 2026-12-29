@@ -16,7 +16,7 @@ const { buildHeartbeatHistory, deriveHeartbeatKeys } = require('./lib/agents');
 const cadenceLib = require('./lib/cadence');
 const routineHealthLib = require('./lib/routineHealth');
 const alertPolicyLib = require('./lib/alertPolicy');
-const { createAuth, seedViewerFromEnv } = require('./lib/auth');
+const { createAuth, seedViewerFromEnv, isWriteMethod, canWrite, denyWrite } = require('./lib/auth');
 const ASSET_V = String(Date.now());
 const VaultReader = require('./lib/VaultReader'); // Vault integration
 const McpServer  = require('./lib/McpServer');   // MCP protocol server
@@ -3273,6 +3273,9 @@ function brainAuth(req, res, next) {
       const session = brainStore.getSession(token);
       if (session) {
         req.brainActor = { type: 'user', name: session.username, role: session.role };
+        // /api/brain/ skips the global gate, so viewer writes are refused here.
+        // Reads stay open to any signed-in role. Bearer-key agents already returned above.
+        if (isWriteMethod(req.method) && !canWrite(session.role)) return denyWrite(req, res);
         return next();
       }
     }

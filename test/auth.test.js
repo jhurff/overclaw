@@ -420,3 +420,80 @@ test('viewer login can read pages and APIs, is denied on writes, and can still p
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('viewer Brain reads work; viewer PUT, DELETE, move and restore are 403; editor and bearer writes succeed', { timeout: 60000 }, async () => {
+  const bcrypt = require('bcrypt');
+  const BrainStore = require('../lib/BrainStore');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-brain-write-'));
+  const dbPath = path.join(dir, 'brain.db');
+  const viewerPass = crypto.randomBytes(12).toString('hex');
+  const editorPass = crypto.randomBytes(12).toString('hex');
+  const adminPass = crypto.randomBytes(12).toString('hex');
+  const key = crypto.randomBytes(16).toString('hex');
+  const hashFile = path.join(dir, 'viewer.hash');
+  fs.writeFileSync(hashFile, bcrypt.hashSync(viewerPass, 10) + '\n', { mode: 0o600 });
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const base = 'http://127.0.0.1:' + port;
+  const child = start(dbPath, port, {
+    MCP_API_KEY: key,
+    OVERCLAW_VIEWER_USER: 'qa-viewer',
+    OVERCLAW_VIEWER_PASSWORD_HASH_FILE: hashFile,
+    OVERCLAW_ADMIN_USER: 'qa-admin',
+    OVERCLAW_ADMIN_PASS: adminPass,
+  });
+  const st = async (u, o = {}) => fetch(base + u, { redirect: 'manual', ...o });
+  try {
+    await up(base, child);
+    const store = new BrainStore(dbPath);
+    store.createUser({ id: 'editor-1', username: 'qa-editor', passwordHash: bcrypt.hashSync(editorPass, 10), role: 'editor' });
+    store.putDoc('03 - Agents/Coordination/Flag Ledger.md', '# Flag Ledger\n', { updatedBy: 'seed' });
+    if (store.close) store.close();
+
+    const login = async (username, password) => {
+      const end = Date.now() + 15000;
+      let res;
+      while (Date.now() < end) {
+        res = await st('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
+        if (res.status === 200) return res;
+        await new Promise(r => setTimeout(r, 150));
+      }
+      throw new Error('login failed for ' + username + ' ' + (res && res.status) + '\n' + child.log());
+    };
+    const viewerCookie = (await login('qa-viewer', viewerPass)).headers.get('set-cookie').split(';')[0];
+    const editorCookie = (await login('qa-editor', editorPass)).headers.get('set-cookie').split(';')[0];
+    const doc = '/api/brain/doc?path=' + encodeURIComponent('03 - Agents/Coordination/Flag Ledger.md');
+
+    const read = await st(doc, { headers: { cookie: viewerCookie } });
+    assert.equal(read.status, 200, await read.text());
+
+    const deny = async (method, url, body) => {
+      const r = await st(url, { method, headers: { cookie: viewerCookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+      assert.equal(r.status, 403, method + ' ' + url + ' ' + await r.text());
+    };
+    await deny('PUT', doc, { content: '| Id | Outcome | Reason | By |\n| 1 | false | viewer | viewer |\n' });
+    await deny('DELETE', doc);
+    await deny('POST', '/api/brain/move', { from: '03 - Agents/Coordination/Flag Ledger.md', to: '03 - Agents/Coordination/Flag Ledger moved.md' });
+    await deny('POST', '/api/brain/restore', { path: '03 - Agents/Coordination/Flag Ledger.md', version: 1 });
+
+    const editorPut = await st(doc, {
+      method: 'PUT',
+      headers: { cookie: editorCookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: '# Flag Ledger\n\nedited by editor\n' }),
+    });
+    assert.equal(editorPut.status, 200, await editorPut.text());
+
+    const bearerPut = await st(doc, {
+      method: 'PUT',
+      headers: { Authorization: 'Bearer ' + key, 'X-Agent-Name': 'luther', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: '# Flag Ledger\n\nedited by agent\n' }),
+    });
+    assert.equal(bearerPut.status, 200, await bearerPut.text());
+
+    const still = await st(doc, { headers: { cookie: viewerCookie } });
+    assert.equal(still.status, 200);
+    assert.match((await still.json()).content, /edited by agent/);
+  } finally {
+    child.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

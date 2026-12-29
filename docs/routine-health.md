@@ -53,6 +53,6 @@ Agents write `03 - Agents/Coordination/Flag Ledger.md` (Brain write with the exi
 | 12 | false | Alias of lex-handoff-lander; the routine ran | Luther |
 ```
 
-`Id` is the ledger row id from `GET /api/swarm/flag-ledger`. Outcome must be `real` or `false`. A missing reason is ignored. An open flag stays open: the classification records the outcome and reason without hiding or clearing the flag. The classification is kept after the flag later clears, and it wins over any automatic outcome. A signed-in editor classification is kept.
+`Id` is the ledger row id from `GET /api/swarm/flag-ledger` and must be digits only. Outcome must be `real` or `false`. A missing reason is ignored. Brain-sourced attribution is stored as `brain:<name>`. A later edit of this file can update an outcome that came from the Brain. It cannot change an outcome set by a signed-in editor. Viewer sessions can read the Brain and cannot write it. An open flag stays open: the classification records the outcome and reason without hiding or clearing the flag. The classification is kept after the flag later clears, and it wins over any automatic outcome. A signed-in editor classification is kept.
 
 Signed-in admins and editors can also `POST /api/swarm/flag-ledger/:id/classify` with JSON `{ "outcome": "real"|"false"|"unclassified", "reason": "..." }`. That route stays session-only. The agent key cannot classify through it.

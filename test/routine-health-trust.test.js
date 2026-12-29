@@ -281,7 +281,7 @@ test('Brain classification with a reason applies to an open flag and survives th
   assert.ok(cleared.cleared_at);
   assert.equal(cleared.outcome, 'real', 'explicit classification wins over the automatic pause clear');
   assert.match(cleared.outcome_reason, /Expired sign-in/);
-  assert.equal(cleared.outcome_by, 'Gunny');
+  assert.equal(cleared.outcome_by, 'brain:Gunny');
   db.close();
 });
 
@@ -292,9 +292,11 @@ test('Brain flag classifications require id, real|false, and a reason', () => {
     '| 4 | false | Alias of the lander; the routine ran | Luther |',
     '| 5 | real | | Gunny |',
     '| 6 | maybe | guessed | Gunny |',
+    '| 12abc | false | not a digits-only id | Luther |',
   ].join('\n');
   const rows = cfg.parseFlagClassifications(text);
   assert.deepEqual(rows.map(r => [r.id, r.outcome, r.reason]), [[4, 'false', 'Alias of the lander; the routine ran']]);
+  assert.equal(cfg.parseFlagClassifications('| Id | Outcome | Reason | By |\n| --- | --- | --- | --- |\n| 7 | real | Owner reauthed | [Luther](https://example.test) |')[0].by, 'Luther');
 
   const db = new Database(':memory:');
   L.ensureSchema(db);
@@ -306,5 +308,13 @@ test('Brain flag classifications require id, real|false, and a reason', () => {
   const row = db.prepare('SELECT * FROM flag_ledger WHERE id = ?').get(id);
   assert.equal(row.outcome, 'false');
   assert.match(row.outcome_reason, /Alias of the lander/);
+  assert.equal(row.outcome_by, 'brain:Luther');
+  const edited = L.applyBrainClassifications(db, [{ id, outcome: 'real', reason: 'Owner had to restart the lander', by: 'Luther' }], t0 + 2);
+  assert.equal(edited.applied, 1);
+  assert.equal(db.prepare('SELECT outcome, outcome_reason FROM flag_ledger WHERE id = ?').get(id).outcome, 'real');
+  L.classify(db, id, 'false', 'ledger-admin', t0 + 3, 'Editor marked false');
+  const blocked = L.applyBrainClassifications(db, [{ id, outcome: 'real', reason: 'Brain tried to override the editor', by: 'Luther' }], t0 + 4);
+  assert.equal(blocked.skipped, 1);
+  assert.equal(db.prepare('SELECT outcome, outcome_by FROM flag_ledger WHERE id = ?').get(id).outcome_by, 'ledger-admin');
   db.close();
 });
