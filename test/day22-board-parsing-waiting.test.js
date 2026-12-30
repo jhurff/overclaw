@@ -17,6 +17,16 @@ test('a negative word in a separate earlier clause does not negate open until', 
     'No blockers: open until 2027-03-01',
     'Not urgent.\nOpen until 2027-03-01',
     '- Not urgent\n- Open until 2027-03-01',
+    '## Not started\nOpen until 2027-03-01',
+    '## Not started\n\nOpen until 2027-03-01',
+    '## Do not leave this\nOpen until 2027-03-01',
+    'Not started\nOpen until 2027-03-01',
+    'No blockers\nThis is open until 2027-03-01',
+    '| Not started |\nopen until 2027-03-01',
+    'Do not keep the old branch.\nOpen until 2027-03-01',
+    'Not finished and open until 2027-03-01',
+    "Can't start yet and open until 2027-03-01",
+    'Never leave this unfinished and this is open until 2027-03-01',
   ]) {
     const t = task({ title });
     F.flagStuckTask(t, NOW, 5);
@@ -33,6 +43,11 @@ test('a negation on the preceding line of the same sentence applies to open unti
     "It won't be\n**open until** 2027-03-01",
     'Do not\nkeep this open until 2027-03-01',
     'No blockers and do not keep this open until 2027-03-01',
+    'We should not leave this task\nopen until 2027-03-01',
+    'Never leave this unfinished and open until 2027-03-01',
+    'Do not leave this unfinished and\nopen until 2027-03-01',
+    'This must not be unfinished and open until 2027-03-01',
+    'Avoid leaving this open until 2027-03-01',
   ]) {
     const h = F.stuckHintsFromText(title);
     assert.equal(h.openUntil, '', title);
