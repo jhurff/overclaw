@@ -420,6 +420,23 @@
       padding:0.25rem 0.45rem; border-radius:4px; margin:4px 0 3px;
       font-size:0.69rem; color:var(--oc-info-text); overflow-wrap:anywhere;
     }
+    .task-quiet-note {
+      color:var(--oc-text); background:var(--oc-bg-card);
+      border:0; border-left:2px solid var(--oc-border-strong);
+      padding:0.18rem 0.4rem; margin:3px 0; border-radius:4px;
+      font-size:0.7rem; font-weight:400; line-height:1.35;
+      white-space:normal; overflow-wrap:anywhere; min-width:0; max-width:100%;
+      box-sizing:border-box;
+    }
+    .standing-exclusions-bar {
+      flex-shrink:0; color:var(--oc-text); background:var(--oc-bg-card);
+      border:1px solid var(--oc-border); border-radius:8px;
+      padding:0.4rem 0.75rem; margin-bottom:0.55rem;
+      font-size:0.72rem; line-height:1.4;
+      white-space:normal; overflow-wrap:anywhere; min-width:0; max-width:100%;
+      max-height:8rem; overflow-y:auto; box-sizing:border-box;
+    }
+    .standing-exclusions-bar[hidden] { display:none; }
     .epic-child-note {
       background:var(--oc-bg-card); border-left:2px solid var(--oc-border-strong);
       padding:0.22rem 0.45rem; border-radius:4px; margin:4px 0 3px;
@@ -864,6 +881,8 @@
         </div>
         <div class="waiting-apart-body" id="waiting-apart-body"></div>
       </div>
+
+      <div class="standing-exclusions-bar" id="standing-exclusions-bar" hidden></div>
       <% } %>
 
       <!-- Vault error -->
@@ -1157,6 +1176,7 @@
         ${idEl}
         <div class="card-label">${label}</div>
         <div class="card-chips">${agentEl}${cadenceEl}${lastEl}${sourceEl}${priEl}${dateEl}</div>
+        ${st === 'inProgress' && Array.isArray(task.quietNotes) ? task.quietNotes.map(n => '<div class="task-quiet-note">' + escHtml(n) + '</div>').join('') : ''}
         ${actionEl}
       </div>`;
     }
@@ -1264,6 +1284,7 @@
           + (stuckCount > 0 ? ' <span class="stuck-count-badge">\u26a0\ufe0f\u2009' + stuckCount + ' stuck</span>' : '')
           + (waitingRows.length > 0 ? ' <span class="waiting-count-badge">\u23f3\u2009' + waitingRows.length + ' waiting</span>' : '');
         renderStuckAndWaiting(stuckRows, waitingRows);
+        renderStandingExclusions(data.standingExclusions || []);
         document.getElementById('count-blocked').textContent    = data.blocked.length;
         document.getElementById('count-done').textContent       = data.done.length;
         // Sync mobile tab counts
@@ -1304,6 +1325,16 @@
 
     function escHtml(s) {
       return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    function renderStandingExclusions(rows) {
+      const el = document.getElementById('standing-exclusions-bar');
+      if (!el) return;
+      el.hidden = !rows.length;
+      el.textContent = rows.length
+        ? 'Left out of the stuck count as standing orders (' + rows.length + '): '
+          + rows.map(r => r.taskId + ' (' + r.reason + ')').join(', ')
+        : '';
     }
 
     function renderStuckAndWaiting(stuckRows, waitingRows) {
