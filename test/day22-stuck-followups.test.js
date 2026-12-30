@@ -280,7 +280,7 @@ test('quiet notes on rows with a current or future deadline do not create stuck 
   assert.match(far.quietNotes.join('\n'), /No recent activity for 29 days/);
   assert.match(far.quietNotes.join('\n'), /far off .*limit 90/);
   assert.match(far.quietNotes.join('\n'), /Deadline moved from 2026-12-20 to 2027-09-01/);
-  // The same start-date basis as the idle flag; an administrative note does not hide it.
+  // A date followed by an unlabelled or different form is not treated as a clear update.
   assert.deepEqual(recent.quietNotes, ['No recent activity for 29 days', 'Deadline moved from 2027-01-02 to 2027-01-06']);
   assert.equal(b.stats.stuck, 0);
   assert.equal(b.stats.waiting, 0);
@@ -310,6 +310,74 @@ test('quiet notes on rows with a current or future deadline do not create stuck 
   assert.match(html[0], /class="task-quiet-note">No recent activity for 29 days/);
   assert.equal(html[3].includes('<img'), false);
   assert.match(html[3], /&lt;img/);
+});
+
+test('inactivity note counts from the latest clear update, so TASK-20261206-005 updated today shows no note', async () => {
+  const b = await readBoard([
+    { id: 'TASK-20261206-005', deadline: '2027-01-06', doc: '# Task\n\n## Status check (2026-12-30 11:18 AM ET, gunny)\n- Not done.\n' },
+    { id: 'TASK-20261202-003', deadline: '2027-01-08', doc: '# Task\nSource: Jimmy, 2026-12-02. Status updated 2026-12-04 after Gunny relay.\n' },
+    { id: 'TASK-20261201-003', title: 'Sample. Update 2026-12-18: sent draft.', deadline: '2027-01-08', doc: '# Task\n\n- Note (2026-12-17 9:00 AM ET): reviewed.\n' },
+  ]);
+  b.inProgress[0].created = '2026-12-06';
+  b.inProgress[1].created = '2026-12-02';
+  flagTaskBoardStuck(b, NOW, 5);
+  assert.equal(b.inProgress[0].quietNotes, undefined);
+  assert.deepEqual(b.inProgress[1].quietNotes, ['No recent activity for 26 days']);
+  assert.deepEqual(b.inProgress[2].quietNotes, ['No recent activity for 12 days']);
+
+  for (const line of ['Status check 2026-12-20', 'Update 2026-12-20', 'Note (2026-12-17 …)', 'Claimed 2026-12-20', '## **Update:** 2026-12-20']) {
+    const t = task({ deadline: '2027-01-08', docUpdateDays: F.updateDaysFromText(line) });
+    flagStuckTask(t, NOW, 5);
+    const days = line.includes('12-17') ? 13 : 10;
+    assert.deepEqual(t.quietNotes, ['No recent activity for ' + days + ' days'], line);
+  }
+
+  // The idle stuck flag still counts from the start date.
+  const idle = task({ docUpdateDays: ['2026-12-30'] });
+  flagStuckTask(idle, NOW, 5);
+  assert.equal(idle.isStuck, true);
+  assert.equal(idle.stuckClass, 'idle');
+  assert.equal(idle.staleDays, 29);
+});
+
+test('inactivity note is hidden when there is no reliable date', () => {
+  for (const created of ['', null, 'High', '—', 'unknown', 'December 1', '2026-02-30', 'meeting 2026-12-01', '2027-01-02']) {
+    const t = task({ created, deadline: '2027-01-08', description: 'Event on 2026-12-02.' });
+    flagStuckTask(t, NOW, 5);
+    assert.equal(t.quietNotes, undefined, String(created));
+  }
+  const updated = task({ created: 'High', deadline: '2027-01-08', docUpdateDays: ['2026-12-10'] });
+  flagStuckTask(updated, NOW, 5);
+  assert.deepEqual(updated.quietNotes, ['No recent activity for 20 days']);
+});
+
+test('inactivity note ignores future dates, unrelated dates, modified times and automated bulk edits', async () => {
+  const b = await readBoard([{
+    id: 'TASK-20261201-001',
+    title: 'Sample. Deadline 2026-12-29. Meeting held on 2026-12-28.',
+    deadline: '2027-01-08',
+    doc: [
+      '---', 'updated: 2026-12-30', 'updated_at: 2026-12-30', '---',
+      '# Task',
+      'Update 2026-12-12: first draft.',
+      'Update 2027-01-03: planned.',
+      'Update 2026-02-30: invalid.',
+      'The vendor will send an update 2026-12-27.',
+      'Note: the demo is scheduled for 2026-12-26.',
+      'Update 2026-12-29: board cleanup by script.',
+      '## Update 2026-12-29 (automated update)',
+      '- Note (2026-12-29): normalized fields.',
+      '## Later',
+      'Board row backfilled 2026-12-30.',
+    ].join('\n'),
+  }]);
+  const t = b.inProgress[0];
+  assert.deepEqual(t.docUpdateDays, ['2026-12-12', '2027-01-03']); // future date is ignored at evaluation below
+  assert.deepEqual(t.quietNotes, ['No recent activity for 18 days']);
+
+  const unknown = task({ created: '', deadline: '2027-01-08', docUpdateDays: ['2027-01-03'] });
+  flagStuckTask(unknown, NOW, 5);
+  assert.equal(unknown.quietNotes, undefined);
 });
 
 test('regression: an idle row with no deadline and a truly overdue row still flag', () => {
