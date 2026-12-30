@@ -254,12 +254,35 @@ test('ledger: standing orders and epics that stop counting are cleared as false,
   assert.equal(L.taskClearOutcome({ column: 'inProgress', task: { isStuck: true } }).cleared, false);
 });
 
-test('the next actor ends at its sentence, and re-dating an idle row does not hide it', () => {
-  const t = { taskId: 'TASK-20261206-005', title: 'Phase 1. Remaining gate: file the site table. Next actor: gunny. Header `gunny`.', agent: 'gunny', created: '2026-12-06', deadline: '2027-01-06 5:00 PM ET' };
-  flagStuckTask(t, NOW, 5);
-  assert.equal(t.nextActor, 'gunny');
-  assert.equal(t.isStuck, true);
-  assert.equal(t.stuckClass, 'idle');
-  assert.notEqual(t.isOverdue, true);
-  assert.match(t.stuckReason, /Remaining gate: file the site table\. Next actor: gunny$/);
+test('a row with a deadline today or later is not idle, and flags as overdue once the deadline passes', () => {
+  const row = (deadline) => ({ taskId: 'TASK-20261206-005', title: 'Phase 1. Remaining gate: file the site table. Next actor: gunny. Header `gunny`.', agent: 'gunny', created: '2026-12-06', deadline });
+  const at = (deadline, iso) => { const t = row(deadline); flagStuckTask(t, Date.parse(iso), 5); return t; };
+  for (const [deadline, iso] of [
+    ['2027-01-06 5:00 PM ET', '2026-12-30T15:40:00Z'],
+    ['2027-01-06 5:00 PM ET', '2027-01-07T04:59:00Z'], // 11:59 PM ET on the deadline day
+    ['2026-12-30', '2026-12-30T15:40:00Z'],
+  ]) {
+    const t = at(deadline, iso);
+    assert.notEqual(t.isStuck, true, deadline + ' at ' + iso);
+    assert.notEqual(t.stuckClass, 'idle');
+  }
+  const late = at('2027-01-06 5:00 PM ET', '2027-01-07T05:01:00Z'); // 12:01 AM ET the next day
+  assert.equal(late.isStuck, true);
+  assert.equal(late.stuckClass, 'overdue');
+  assert.equal(late.nextActor, 'gunny');
+  assert.match(late.stuckReason, /Remaining gate: file the site table\. Next actor: gunny$/);
+  const undated = at('', '2026-12-30T15:40:00Z');
+  assert.equal(undated.isStuck, true, 'an idle row with no deadline still flags');
+  assert.equal(undated.stuckClass, 'idle');
+});
+
+test('next actor names: sentences, initials, titles, and a name followed by an action', () => {
+  assert.equal(firstActor('gunny. Header `gunny`.'), 'gunny');
+  assert.equal(firstActor('J. Smith. Header x'), 'J. Smith');
+  assert.equal(firstActor('Dr. Smith'), 'Dr. Smith');
+  assert.equal(firstActor('luther, recheck on/after 2027-01-04.'), 'luther');
+  assert.equal(firstActor('luther, confirm with Zai whether a hold exists; if none, run it'), 'luther');
+  assert.equal(firstActor('peter, brad'), 'peter, brad');
+  assert.equal(firstActor('blocked, check with Peter tomorrow about it'), '');
+  assert.equal(firstActor('pending sign-off, which needs several people to agree first'), '');
 });
