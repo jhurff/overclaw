@@ -349,7 +349,9 @@
 
     /* ── Actionable Stuck & Waiting panels (Day 17) ── */
     .stuck-gate { color:var(--oc-text); font-weight:500; overflow-wrap:anywhere; }
-    .stuck-basis, .stuck-row-title-orig, .next-actor-owner { color:var(--oc-text-muted); font-size:0.7rem; overflow-wrap:anywhere; }
+    /* Day 22: --oc-text, not --oc-text-muted: muted text on the orange stuck-card tint is 4.1:1 in Desert Camo (below AA). */
+    .stuck-basis, .stuck-row-title-orig, .next-actor-owner { color:var(--oc-text); font-size:0.7rem; overflow-wrap:anywhere; }
+    .next-actor-owner { white-space:nowrap; }
     .stuck-row-title-orig { font-weight:400; }
     .stuck-summary-bar, .waiting-apart-bar {
       flex-shrink:0;
