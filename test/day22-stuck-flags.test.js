@@ -253,3 +253,13 @@ test('ledger: standing orders and epics that stop counting are cleared as false,
   assert.equal(L.taskClearOutcome({ column: 'inProgress', task: { isEpicRollup: true, isStuck: false } }).outcome, 'false');
   assert.equal(L.taskClearOutcome({ column: 'inProgress', task: { isStuck: true } }).cleared, false);
 });
+
+test('the next actor ends at its sentence, and re-dating an idle row does not hide it', () => {
+  const t = { taskId: 'TASK-20261206-005', title: 'Phase 1. Remaining gate: file the site table. Next actor: gunny. Header `gunny`.', agent: 'gunny', created: '2026-12-06', deadline: '2027-01-06 5:00 PM ET' };
+  flagStuckTask(t, NOW, 5);
+  assert.equal(t.nextActor, 'gunny');
+  assert.equal(t.isStuck, true);
+  assert.equal(t.stuckClass, 'idle');
+  assert.notEqual(t.isOverdue, true);
+  assert.match(t.stuckReason, /Remaining gate: file the site table\. Next actor: gunny$/);
+});
