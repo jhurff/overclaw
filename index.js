@@ -2525,6 +2525,14 @@ async function buildFlagLedgerSnapshot(now) {
     if (!board || board.source == null) throw new Error('task board unavailable');
     flagTaskBoardStuck(board, now);
     const byId = new Map();
+    for (const id of board.standingSectionIds || []) {
+      if (!byId.has(id)) byId.set(id, { column: 'standing', task: null });
+    }
+    for (const bucket of ['scheduled', 'active', 'inactive']) {
+      for (const t of (board.standing && board.standing[bucket]) || []) {
+        if (t && t.taskId && !byId.has(String(t.taskId).toUpperCase())) byId.set(String(t.taskId).toUpperCase(), { column: 'standing', task: t });
+      }
+    }
     for (const column of ['inbox', 'inProgress', 'parked', 'blocked', 'done']) {
       for (const t of board[column] || []) {
         if (!t || !t.taskId) continue;

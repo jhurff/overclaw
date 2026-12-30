@@ -7,6 +7,7 @@
   var OUTCOME = {
     ok: { label: 'OK', glyph: '\u2713' },
     failed: { label: 'Failed', glyph: '\u2715' },
+    partial: { label: 'Partial after failure', glyph: '\u25D1' },
     skipped: { label: 'Skipped', glyph: '\u21B7' },
     stuck: { label: 'Stuck', glyph: '\u25A0' },
     no_heartbeat: { label: 'No heartbeat', glyph: '\u25CB' },
@@ -48,6 +49,7 @@
     return [
       (s.flagged || 0) + ' flagged',
       (s.failed || 0) + ' failed',
+      (s.partial || 0) + ' partial after failure',
       (s.no_heartbeat || 0) + ' no heartbeat',
       (s.stuck || 0) + ' stuck',
       (s.skipped || 0) + ' skipped',
@@ -169,7 +171,7 @@
       if (!single) sum.appendChild(el('span', 'rh-agent-name', a.name));
       else sum.appendChild(el('span', 'rh-agent-name', 'All routines'));
       var c = a.counts || {};
-      ['failed', 'no_heartbeat', 'stuck', 'skipped', 'paused', 'ended', 'ok'].forEach(function (k) {
+      ['failed', 'partial', 'no_heartbeat', 'stuck', 'skipped', 'paused', 'ended', 'ok'].forEach(function (k) {
         if (c[k]) {
           sum.appendChild(document.createTextNode(' '));
           sum.appendChild(badge(k, String(c[k])));

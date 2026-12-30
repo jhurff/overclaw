@@ -291,6 +291,11 @@
       background:rgba(100,116,139,0.2); color:var(--oc-text-muted);
       border:1px solid var(--oc-border);
     }
+    .al-tag-partial {
+      font-size:0.66rem; font-weight:600; border-radius:3px; padding:1px 6px;
+      overflow-wrap:anywhere; max-width:100%;
+      color:var(--oc-danger-text); border:1px solid var(--oc-danger);
+    }
     .al-open    { font-size:0.67rem; color:var(--oc-text-muted); white-space:nowrap; opacity:.7; }
     a.alert-item:hover .al-open { opacity:1; color:var(--oc-text-muted); }
     .no-alerts  { font-size:0.82rem; color:var(--oc-text-faint); padding:0.5rem 0; }
@@ -610,6 +615,9 @@
           const typeCls    = isRes ? 'al-type-res'    : 'al-type';
           const dateCls    = isRes ? 'al-date-res'    : 'al-date';
           const esc = (s) => String(s || '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+          const partialTag = (!isRes && a.supersededByPartial)
+            ? '<span class="al-tag-partial">newer run: ' + esc(a.currentStateText || 'partial') + (a.partialDateET ? ' (' + esc(a.partialDateET) + ')' : '') + ', still open</span>'
+            : '';
           const detail = (!isRes && a.alertDetail)
             ? `<span class="al-detail">${esc(a.alertDetail)}</span>`
             : '';
@@ -642,6 +650,7 @@
             ${ageLabel ? `<span class="al-age" title="${esc(a.date || '')}">${esc(ageLabel)}</span>` : ''}
             <span class="${dateCls}">${esc(a.dateET || fmtDate(a.date))}</span>
             ${ownerCheck}
+            ${partialTag}
             ${actions}
             ${detail}${resolvedMeta}
           </div>`;

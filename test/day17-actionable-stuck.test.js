@@ -34,7 +34,10 @@ describe('Day 17 actionable stuck classification (TASK-20261225-008)', () => {
     assert.equal(t.isStuck, true);
     assert.equal(t.isOverdue, true);
     assert.equal(t.stuckClass, 'overdue');
-    assert.equal(t.nextActor, 'luther');
+    // Day 22: the owner is not substituted when the row names no next actor.
+    assert.equal(t.nextActor, null);
+    assert.equal(t.nextActorParsed, false);
+    assert.match(t.stuckReason, /Next actor not stated/);
     assert.equal(board.stats.stuck, 1);
     assert.equal(board.stats.stuckByClass.overdue, 1);
   });
@@ -57,7 +60,9 @@ describe('Day 17 actionable stuck classification (TASK-20261225-008)', () => {
     const t = board.inProgress[0];
     assert.equal(t.isStuck, true);
     assert.equal(t.stuckClass, 'idle');
-    assert.equal(t.nextActor, 'luther');
+    // Day 22: the owner is not substituted when the row names no next actor.
+    assert.equal(t.nextActor, null);
+    assert.match(t.stuckReason, /Next actor not stated/);
     assert.equal(board.stats.stuck, 1);
     assert.equal(board.stats.stuckByClass.idle, 1);
   });
@@ -110,7 +115,7 @@ describe('Day 17 actionable stuck classification (TASK-20261225-008)', () => {
     assert.equal(board.stats.stuckByClass.waiting, 1);
   });
 
-  it('counts an in-progress epic and all its children (title + frontmatter parent) ONCE', () => {
+  it('does not count an in-progress epic; its idle children each flag (Day 22)', () => {
     const board = {
       inProgress: [
         {
@@ -147,20 +152,21 @@ describe('Day 17 actionable stuck classification (TASK-20261225-008)', () => {
       stats: {},
     };
     flagTaskBoardStuck(board, NOW_DEC25, 5);
-    assert.equal(board.stats.stuck, 1);
-    assert.equal(board.stats.stuckByClass.epic, 1);
-    assert.equal(board.stats.epicRolledUp, 3);
-    assert.equal(board.inProgress[0].isStuck, true);
-    assert.equal(board.inProgress[0].stuckClass, 'epic');
+    // Day 22: an epic is a roll-up and never counts as stuck; each idle child
+    // is judged on its own and still flags.
+    assert.equal(board.stats.stuck, 3);
+    assert.equal(board.stats.stuckByClass.epic, 0);
+    assert.equal(board.inProgress[0].isStuck, false);
+    assert.equal(board.inProgress[0].isEpicRollup, true);
     assert.equal(board.inProgress[0].epicChildrenCount, 3);
-    assert.equal(board.inProgress[0].nextActor, 'gunny');
     for (const child of board.inProgress.slice(1)) {
-      assert.equal(child.isStuck, false);
-      assert.equal(child.groupedUnderEpic, 'TASK-20261206-001');
+      assert.equal(child.isStuck, true);
+      assert.equal(child.stuckClass, 'idle');
+      assert.equal(child.childOfEpic, 'TASK-20261206-001');
     }
   });
 
-  it('counts a parked epic and its in-progress children ONCE', () => {
+  it('judges in-progress children of a parked epic on their own (Day 22)', () => {
     const board = {
       inProgress: [
         {
@@ -189,14 +195,11 @@ describe('Day 17 actionable stuck classification (TASK-20261225-008)', () => {
       stats: {},
     };
     flagTaskBoardStuck(board, NOW_DEC25, 5);
-    assert.equal(board.stats.stuck, 1);
-    assert.equal(board.stats.stuckByClass.epic, 1);
-    assert.equal(board.stats.epicRolledUp, 1);
+    // Day 22: children of a parked epic are each judged on their own.
+    assert.equal(board.stats.stuck, 2);
     const counted = board.inProgress.filter(t => t.isStuck === true);
-    assert.equal(counted.length, 1);
-    assert.equal(counted[0].stuckClass, 'epic');
-    assert.equal(counted[0].epicParentId, 'TASK-20261210-001');
-    assert.ok(counted[0].nextActor);
+    assert.equal(counted.length, 2);
+    for (const c of counted) assert.equal(c.stuckClass, 'idle');
   });
 
   it('ensures headline count matches listed rows 1-to-1 and every counted row has a nextActor', () => {
@@ -217,7 +220,9 @@ describe('Day 17 actionable stuck classification (TASK-20261225-008)', () => {
     assert.equal(classSum, board.stats.stuck);
     for (const row of listed) {
       assert.ok(STUCK_CLASSES.includes(row.stuckClass), 'valid stuckClass: ' + row.stuckClass);
-      assert.ok(typeof row.nextActor === 'string' && row.nextActor.trim().length > 0, 'non-empty nextActor');
+      // Day 22: nextActor is a parsed name, or null when the row states none (shown as "not stated").
+      assert.ok(row.nextActor === null || (typeof row.nextActor === 'string' && row.nextActor.trim().length > 0), 'nextActor parsed or null');
+      assert.equal(typeof row.nextActorParsed, 'boolean');
     }
   });
 
