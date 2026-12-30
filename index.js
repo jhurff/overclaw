@@ -2567,8 +2567,9 @@ async function heartbeatFileEvidence(db, snap) {
     const handled = matches.find(e => e.isHandled);
     const pick = handled || matches[0];
     let fm = {};
-    try { fm = parseFmSafe(await vaultReader._readEntry(pick)); } catch {}
-    files.set(key, { exists: true, handled: !!handled, fm });
+    let content = '';
+    try { content = await vaultReader._readEntry(pick); fm = parseFmSafe(content); } catch {}
+    files.set(key, { exists: true, handled: !!handled, fm, content });
   }
   return files;
 }
