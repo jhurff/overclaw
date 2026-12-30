@@ -129,14 +129,28 @@ test('concept mode toggle puts concepts on the ring and opens the detail modal',
     assert.ok(keys.includes('overclaw') || keys.includes('boatjobboard') || keys.includes('brightmove'), keys.join(','));
 
     // Empty 5s feed polls must not wipe/rebuild the ring (that reset every node to angle 0).
-    const before = await page.evaluate(() => window.OCReactor._nodes().map(n => ({ key: n.key, x: n.x, y: n.y })));
-    await page.evaluate(() => {
-      var snap = window.OCFeed.snapshot();
+    // The ring continuously rotates by design. Freeze that animation so only a
+    // change caused by the empty poll can affect this comparison.
+    await page.evaluate(() => window.OCReactor.pause());
+    const { before, after } = await page.evaluate(() => {
+      const read = () => window.OCReactor._nodes().map(n => ({ key: n.key, x: n.x, y: n.y }));
+      const before = read();
+      const snap = window.OCFeed.snapshot();
       window.dispatchEvent(new CustomEvent('oc-feed', {
         detail: { events: [], stats: snap.stats, initial: false, serverTime: Date.now() },
       }));
+      return { before, after: read() };
     });
-    const after = await page.evaluate(() => window.OCReactor._nodes().map(n => ({ key: n.key, x: n.x, y: n.y })));
+    const redrawn = await page.evaluate(() => new Promise(resolve => {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        resolve(window.OCReactor._nodes().map(n => ({ key: n.key, x: n.x, y: n.y })));
+      }));
+    }));
+    assert.deepEqual(redrawn.map(n => n.key), before.map(n => n.key));
+    redrawn.forEach((n, i) => {
+      assert.ok(Math.hypot(n.x - before[i].x, n.y - before[i].y) < 0.5, 'node moved after empty poll: ' + n.key);
+    });
+    await page.evaluate(() => window.OCReactor.resume());
     assert.deepEqual(after.map(n => n.key), before.map(n => n.key));
     after.forEach((n, i) => {
       assert.ok(Math.hypot(n.x - before[i].x, n.y - before[i].y) < 0.5, 'node moved on empty poll: ' + n.key);

@@ -1076,17 +1076,14 @@
       return `<span class="chip ${escHtml(cls)}">${escHtml(p)}</span>`;
     }
 
-    function agentColor(agent, readable) {
+    function agentColor(agent) {
       const map = Object.assign({ operator:'var(--oc-success)' }, window.__OC_AGENT_COLORS__ || {});
       const col = map[(agent||'').toLowerCase()] || 'var(--oc-text-muted)';
       const soft = /^#[0-9a-f]{6}$/i.test(col)
         ? col + '22'
         : 'color-mix(in srgb, ' + col + ' 18%, transparent)';
-      if (readable) {
-        // Keep the agent's own tint, but use the theme's readable text color.
-        return `background:${soft}; color:var(--oc-text);`;
-      }
-      return `background:${soft}; color:${col};`;
+      // Keep the agent's own tint, but use the theme's readable text color on every card.
+      return `background:${soft}; color:var(--oc-text);`;
     }
 
     function card(task, extraCls) {
@@ -1100,9 +1097,8 @@
         ? `<a href="/vault/doc?path=${escHtml(encodeURIComponent(docPath))}" class="task-id" target="_blank" onclick="event.stopPropagation()">${escHtml(task.taskId)}</a>`
         : `<span class="task-id">${escHtml(task.taskId||'')}</span>`;
 
-      const flaggedCard = st === 'inProgress' && (task.isStuck || (task.isWaiting && task.waitingUntil));
       const agentEl = task.agent
-        ? `<span class="chip chip-agent" style="${escHtml(agentColor(task.agent, flaggedCard))}">${escHtml(task.agent)}</span>` : '';
+        ? `<span class="chip chip-agent" style="${escHtml(agentColor(task.agent))}">${escHtml(task.agent)}</span>` : '';
       const cadenceEl = task.cadence
         ? `<span class="chip">${escHtml(task.cadence)}</span>` : '';
       const lastEl = task.lastRun
