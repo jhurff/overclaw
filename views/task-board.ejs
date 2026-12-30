@@ -348,6 +348,9 @@
     }
 
     /* ── Actionable Stuck & Waiting panels (Day 17) ── */
+    .stuck-gate { color:var(--oc-text); font-weight:500; overflow-wrap:anywhere; }
+    .stuck-basis, .stuck-row-title-orig, .next-actor-owner { color:var(--oc-text-muted); font-size:0.7rem; overflow-wrap:anywhere; }
+    .stuck-row-title-orig { font-weight:400; }
     .stuck-summary-bar, .waiting-apart-bar {
       flex-shrink:0;
       background:var(--oc-bg-card);
@@ -1104,10 +1107,12 @@
           epic:    { icon: '\ud83d\udcc2', label: task.epicChildrenCount ? `Epic (+${task.epicChildrenCount} children)` : 'Epic' },
           idle:    { icon: '\u23f1', label: `Idle ${task.staleDays||''}d` },
         }[cls] || { icon: '\u23f1', label: 'Stuck' };
-        const actorSafe = String(task.nextActor || task.agent || 'unassigned').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+        const actorSafe = escHtml(task.nextActorParsed && task.nextActor ? task.nextActor : 'not stated');
         actionEl = `<div class="task-action stuck-action">
           <div class="stuck-action-label"><span class="stuck-class-pill cls-${cls}">${cls}</span> ${clsMeta.icon} ${clsMeta.label}</div>
-          <div class="stuck-row-meta" style="margin-bottom:4px"><span class="next-actor-chip">Next: ${actorSafe}</span></div>
+          <div class="stuck-gate">Remaining gate: ${escHtml(task.remainingGateParsed && task.remainingGate ? task.remainingGate : 'not stated')}</div>
+          <div class="stuck-row-meta" style="margin-bottom:4px"><span class="next-actor-chip">Next actor: ${actorSafe}</span>${task.nextActorDiffersFromOwner ? ' <span class="next-actor-owner">(not the row owner)</span>' : ''}</div>
+          ${task.stuckBasis ? `<div class="stuck-basis">${escHtml(task.stuckBasis)}</div>` : ''}
           <button class="escalate-btn" data-task-id="${task.taskId}"
             onclick="event.stopPropagation();escalateTask(this.dataset.taskId,this)">\u2192 Block</button>
         </div>`;
@@ -1115,6 +1120,10 @@
         const actorSafe = String(task.nextActor || task.agent || '').replace(/</g,'&lt;').replace(/>/g,'&gt;');
         const untilSafe = String(task.waitingUntil).replace(/</g,'&lt;').replace(/>/g,'&gt;');
         actionEl = `<div class="waiting-action">\u23f3 Waiting \u00b7 follow up ${untilSafe}${actorSafe ? ' \u00b7 Next: ' + actorSafe : ''}</div>`;
+      } else if (st === 'inProgress' && task.isEpicRollup) {
+        const stepSafe = task.epicNextStep ? escHtml(task.epicNextStep) : '';
+        const actorSafe2 = task.epicNextActor ? escHtml(task.epicNextActor) : '';
+        actionEl = `<div class="epic-child-note">Epic: roll-up only, not counted as stuck${stepSafe ? ' \u00b7 Next step: ' + stepSafe : ''}${actorSafe2 ? ' \u00b7 Next actor: ' + actorSafe2 : ''}</div>`;
       } else if (st === 'inProgress' && task.groupedUnderEpic) {
         const epicSafe = String(task.groupedUnderEpic).replace(/</g,'&lt;').replace(/>/g,'&gt;');
         actionEl = `<div class="epic-child-note">Grouped under epic ${epicSafe} \u00b7 counts once</div>`;
@@ -1316,16 +1325,18 @@
               const tid = escHtml(t.taskId || '');
               const titleRaw = (t.shortName || t.title || '(untitled)').replace(/\*\*/g,'').trim();
               const title = escHtml(titleRaw.length > 72 ? titleRaw.slice(0,72) + '\u2026' : titleRaw);
-              const actor = escHtml(t.nextActor || t.agent || 'unassigned');
+              const actor = escHtml(t.nextActorParsed && t.nextActor ? t.nextActor : 'not stated');
+              const gate = escHtml(t.remainingGateParsed && t.remainingGate ? t.remainingGate : 'not stated');
               const extra = t.epicChildrenCount ? ` <span class="stuck-class-pill cls-epic">+${t.epicChildrenCount} children</span>` : '';
               return `<div class="stuck-row-item" data-stuck-class="${cls}" data-task-id="${tid}">
                 <div class="stuck-row-main">
                   <span class="stuck-class-pill cls-${cls}">${cls}</span>
                   <span class="task-id">${tid}</span>
-                  <span class="stuck-row-title">${title}</span>${extra}
+                  <span class="stuck-row-title stuck-gate">Remaining gate: ${gate}</span>${extra}
                 </div>
                 <div class="stuck-row-meta">
-                  <span class="next-actor-chip">Next: ${actor}</span>
+                  <span class="next-actor-chip">Next actor: ${actor}</span>${t.nextActorDiffersFromOwner ? ' <span class="next-actor-owner">(not the row owner)</span>' : ''}
+                  <span class="stuck-row-title-orig">${title}</span>
                 </div>
               </div>`;
             }).join('');

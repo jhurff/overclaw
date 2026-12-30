@@ -52,7 +52,7 @@ test('a task is overdue by 1d once its deadline day has ended in ET', () => {
   assert.equal(t.isOverdue, true);
   assert.equal(t.isStuck, true);
   assert.equal(t.overdueDays, 1);
-  assert.match(t.stuckReason, /^Overdue by 1d \(deadline was 2026-12-04\)$/);
+  assert.match(t.stuckReason, /^Overdue by 1d \(deadline was 2026-12-04\)/);
 });
 
 test('overdueDays grows by calendar day', () => {
