@@ -150,7 +150,7 @@
     head.appendChild(h);
     head.appendChild(el('span', 'rh-sum', summaryLine(d.summary)));
     panel.appendChild(head);
-    panel.appendChild(el('p', 'rh-lead', 'Latest run outcome for each routine: OK, failed, skipped, no heartbeat, paused, or ended. A missing heartbeat is not called stuck. Handled, resolved, paused, ended and not-scheduled runs are not flagged. Alias slugs of one routine count as that routine. A quiet-stop routine may stay silent up to its declared bound. Checked ' + (d.generatedAtET || '') + '.'));
+    panel.appendChild(el('p', 'rh-lead', 'Latest run outcome for each routine: OK, failed, skipped, no heartbeat, paused, or ended. A missing heartbeat is not called stuck. Handled, resolved, paused, ended and not-scheduled runs are not flagged. A heartbeat that says the routine is on hold or paused until a time shows Paused until that time. Alias slugs of one routine count as that routine. A quiet-stop routine may stay silent up to its declared bound. Checked ' + (d.generatedAtET || '') + '.'));
     panel.appendChild(flaggedList(d, single));
 
     var how = el('details', 'rh-how');
