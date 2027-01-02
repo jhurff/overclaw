@@ -29,6 +29,8 @@ File: `03 - Agents/Coordination/Routine Pauses.md`
 
 `Job` is the heartbeat slug; spaces and hyphens are the same name. `Paused` and `Ended` are never flagged `no_heartbeat`. A date-only `Since` on the same day as a failed or blocked run still clears that flag. The ledger leaves the cleared outcome unclassified unless an explicit classification exists, because a real failure can be why the routine was paused. `Resumed` keeps the existing one-interval grace. Existing pause rows keep working.
 
+A latest heartbeat that says this routine is on hold or paused until a date or time (`usage hold until 1/2 6:14 AM ET`, `paused until <date time ET>`) is paused, not late, until that time plus the normal 30 minute grace. The marker is read from that heartbeat's status, heading and first paragraph. A later mention of another routine's hold does not pause this one. After that, the usual late rules resume. A hold with no end time, or an end time already past, does not hide a flag. The Swarm panel shows the outcome as Paused and the note names the until time.
+
 ## Quiet stop
 
 File: `03 - Agents/Coordination/Routine Quiet Stops.md`
